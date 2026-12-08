@@ -36,6 +36,37 @@ import { … } from "pi-input/command";
 
 ---
 
+## Tokenizer grammar
+
+The tokenizer that backs `pi-input/command` implements pi's command-argument
+grammar, pinned by fixtures ported from pi's own test table:
+
+- Whitespace (spaces, tabs, newlines) delimits tokens; repeated whitespace
+  collapses.
+- `"…"` and `'…'` quoting makes inner whitespace significant:
+  `cookies import "/tmp/my cookies.txt"` yields the one argument
+  `/tmp/my cookies.txt`. Quoted empty strings are kept as empty tokens.
+- A backslash immediately before the enclosing quote character escapes that
+  quote (`"say \"hi\""` → `say "hi"`); every other backslash, inside or outside
+  quotes, is literal (`"C:\dir\file"` keeps its backslashes).
+- Quotes open only at token start, so `it's` stays whole and a value cannot be
+  quoted mid-token.
+- Unterminated quotes recover: the quote becomes literal text and the space
+  still splits (`"a b` → the token `"a`, then `b`).
+- The first token after quote processing is the verb; the rest are arguments.
+  Empty or whitespace-only input yields an empty verb and no arguments.
+
+**The `--` caveat:** quote stripping is lexical, so there is no quoting
+exception for flag syntax — `"--x"` is the same token as `--x`. Any token
+starting with `--` is a flag, never a positional or payload, and value flags
+carry their value inline (`--code=abc`). A value containing a space must quote
+the whole flag token (`"--code=a b"`), not the value alone (`--code="a b"`
+yields the value `"a` plus a stray `b"`). File paths — the realistic
+`--`-prefixed-shaped payloads — are addressed with the `./name` convention or an
+absolute path, neither of which starts with `--`.
+
+---
+
 ## Design and migration plan
 
 The full design, the consumer migration plan (tbox, host, portal, gnubrain), and

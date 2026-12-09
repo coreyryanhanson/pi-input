@@ -12,7 +12,7 @@
 
 `pi-input` (`/root/pi-input`) is complete for `0.1.0`:
 
-- `src/parse.ts` — the quote-aware tokenizer (`parseCommand`), with conformance
+- `src/parse.ts` — the quote-aware tokenizer (`tokenize`), with conformance
   fixtures ported from pi's own table and parity verified out-of-band against
   pi's parser.
 - `src/command.ts` — `defineCommand`, `route`, the four match kinds, `then` enum
@@ -78,11 +78,7 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
 ### 3.1 Tokenizer (`src/parse.ts`, internal)
 
 ```ts
-export interface ParsedCommand {
-	verb: string; // never undefined
-	args: string[]; // quote-aware split of the remainder
-}
-export function parseCommand(raw: string): ParsedCommand;
+tokenize(raw: string): string[]; // internal to pi-input/command; no exports-map entry
 ```
 
 - Whitespace delimits tokens; `"…"` and `'…'` quoting makes inner whitespace
@@ -94,27 +90,28 @@ export function parseCommand(raw: string): ParsedCommand;
   still splits.
 - Quotes never open mid-token, so a value cannot be quoted: `--code="a b"` is
   the value `"a` plus a stray positional `b"`.
-- `verb` is the first token **after** quote processing. No `tail` field.
-- Empty or whitespace-only input yields `{ verb: "", args: [] }`.
+- No `verb`/`args` split: the first token is matched like any word at the
+  command's root level.
+- Empty or whitespace-only input yields `[]`.
 
 Measured grammar (conforms to pi's parser):
 
-| input                                  | result                                                       |
-| -------------------------------------- | ------------------------------------------------------------ |
-| `cookies import "/tmp/my cookies.txt"` | verb `cookies`, args `["import", "/tmp/my cookies.txt"]`     |
-| `"on" off`                             | verb `on`, args `["off"]`                                    |
-| `"a b` (unterminated)                  | verb `"a`, args `["b"]`                                      |
-| `"a""b"`                               | verb `a"b"`, args `[]`                                       |
-| `"C:\dir\file"`                        | verb `C:\dir\file`, args `[]`                                |
-| `"C:\"`                                | verb `"C:\"`, args `[]` (recovery returns the text verbatim) |
-| `"say \"hi\""`                         | verb `say "hi"`, args `[]`                                   |
-| `it's`                                 | verb `it's`, args `[]`                                       |
-| `a ""`                                 | verb `a`, args `[""]`                                        |
+| input                                  | tokens                                         |
+| -------------------------------------- | ---------------------------------------------- |
+| `cookies import "/tmp/my cookies.txt"` | `["cookies", "import", "/tmp/my cookies.txt"]` |
+| `"on" off`                             | `["on", "off"]`                                |
+| `"a b` (unterminated)                  | `['"a', "b"]`                                  |
+| `"a""b"`                               | `['a"b"']`                                     |
+| `"C:\dir\file"`                        | `["C:\dir\file"]`                              |
+| `"C:\"`                                | `['"C:\"']` (recovery keeps the text verbatim) |
+| `"say \"hi\""`                         | `["say \"hi\""]`                               |
+| `it's`                                 | `["it's"]`                                     |
+| `a ""`                                 | `["a", ""]`                                    |
 
-Conformance rule: for any input containing at least one token, `[verb, ...args]`
-deep-equals pi's `parseCommandArgs(raw)`. The single divergence is
-empty/whitespace-only input, where pi returns `[]` and this API returns
-`{ verb: "", args: [] }`. Parity is verified out-of-band, not in CI.
+Conformance rule: for every input, `tokenize(raw)` deep-equals pi's
+`parseCommandArgs(raw)` — including empty input, where both return `[]`. pi is
+not a dependency and its exports map blocks deep imports, so parity is verified
+out-of-band, not in CI.
 
 Consequence every consumer inherits: quote-stripping. Any payload that today's
 splitters keep verbatim loses its matched surrounding quotes (`name "my kb"`
@@ -136,18 +133,23 @@ interface Rule {
 	args?: string; // grammar for help, e.g. "<domain> [guide]"
 	summary?: string;
 	details?: string[];
-	flags?: { known: readonly string[]; values?: readonly string[] }; // known: bare bool flags; values: flags that require `--name=value`
+	flags?: { known?: readonly string[]; values?: readonly string[] }; // known: bare bool flags; values: flags that require `--name=value`
 	maxPositional?: number; // default 0; payload words allowed after `words`
 	subject?: boolean; // the first payload word is a free-form subject; the enum slot, when present, follows it
 	then?: { enum: readonly string[]; optional?: boolean }; // closed verb slot: validates the payload word after the subject (the trailing word when there is no subject)
-	sub?: Command; // verb family at level 2 (may end in a fallback)
+	sub?: Group; // verb family nested under this rule (may end in a fallback)
 }
 
-interface Command {
-	name: string; // "tbox" | "api" | "web" | "kb"
+interface Group {
+	// the shape a rule's `sub` shares with the root: routing, help and reserved
+	// literals read it; only the root carries a `name`
 	usage: string; // grammar only, no "Usage: " prefix
 	rules: Rule[];
 	notes?: string[];
+}
+
+interface Command extends Group {
+	name: string; // "tbox" | "api" | "web" | "kb"
 }
 
 /** Flag names are without the leading `--`. A bool flag maps to `true`; a
@@ -201,8 +203,8 @@ tokenize → note `--help` (drop the token, remember the request)
         → recurse into sub, carrying the skipped `--` tokens; zero words left
           at a level runs that level's `bare` rule, else menu/help; words left
           with no match run that level's `fallback`, else the unknown-input
-          error → resolve the carried flags exactly once, against the rule
-          that runs → Route
+          error (carried flags diagnosed first) → resolve the carried flags
+          exactly once, against the rule that runs → Route
 ```
 
 - There is no flag pass before matching. Flags are carried through recursion and
@@ -228,9 +230,10 @@ tokenize → note `--help` (drop the token, remember the request)
   run.
 - Where words remain at a level and no rule matches, that level's `fallback`
   runs; a level with no `fallback` has no implicit outcome — the router returns
-  the standard unknown-input error (`Unknown input for /api — see /api --help.`,
-  vocabulary caller-owned). A `fallback`'s payload is the unmatched words,
-  bounded by `maxPositional` like any rule.
+  the standard unknown-input error (`Unknown input for /api. See: /api --help.`,
+  vocabulary caller-owned); flags present at that level are diagnosed first, as
+  the unknown-flag error. A `fallback`'s payload is the unmatched words, bounded
+  by `maxPositional` like any rule.
 - The menu-echo idiom (unknown-subcommand status + menu) is declared, not built
   in: consumers declare a terminal `fallback` rule with `maxPositional: 1` whose
   handler renders `menuLines()` plus the status lines and the first unmatched
@@ -238,16 +241,25 @@ tokenize → note `--help` (drop the token, remember the request)
 
 ```ts
 type Route<Path = string> =
-	| { kind: "run"; path: Path; id: string; args: string[]; flags: Flags }
+	| { kind: "run"; path: Path; args: string[]; flags: Flags }
 	| { kind: "help"; message: string; level: "info" }
-	| { kind: "error"; reason: ErrorReason; message: string; level: "error" };
+	| {
+			kind: "error";
+			path: string;
+			reason: ErrorReason;
+			message: string;
+			level: "error";
+	  };
 ```
 
 The error arm carries a structural `reason`
-(`"unknown-flag" | "missing-value" | "empty-value" | "arity" | "enum" | "empty-subject" | "unknown-input"`)
-and a default-rendered `message`; a consumer may override the wording per reason
-without forking the router. This is also what lets a missing-value error say
-`use --code=<value>` instead of a bare refusal.
+(`"unknown-flag" | "missing-value" | "empty-value" | "arity" | "enum" | "empty-subject" | "unknown-input"`),
+the rejecting level's route-form `path` (`""` at the command root; it may name
+an intermediate level, so it is typed `string`, not the leaf-path union), and a
+default-rendered `message`; a consumer may override the wording per reason
+without forking the router — the `path` field rebuilds the pointer for
+overridden wording and lets dispatch branch per family. This is also what lets a
+missing-value error say `use --code=<value>` instead of a bare refusal.
 
 - Rules are evaluated in order; first match wins. A matched `words` rule owns
   the outcome — success or its own arity/flag error — so a failing words rule
@@ -269,10 +281,11 @@ without forking the router. This is also what lets a missing-value error say
   and stays handler-owned semantics.
 - `sub` is used when the next word is a **verb set** worth generating help for
   (`/web cookies`, `/web profile`, `/tbox defaults`, `/kb tools`); a sub may end
-  with a `fallback` rule (`/web profile <name>`). A sub's `name` must equal the
-  carrying rule's `id` — paths, help prefixes and handler lookups all derive
-  from rule ids (asserted by a spec-validation test in
-  `__tests__/command.test.ts`).
+  with a `fallback` rule (`/web profile <name>`). A sub is a `Group` — `usage`,
+  `rules` and `notes`, with no `name`: paths, help prefixes and handler lookups
+  all derive from the carrying rule's `id`, so there is nothing to keep in sync.
+  `defineCommand` asserts, at every level, that sibling rule ids are unique and
+  `words` matches are non-empty.
 - `match: "bare"` matches only when no words remain at this level, so it cannot
   shadow, or be shadowed by, any word matcher regardless of position. It carries
   the home behavior: live status + menu at the top level, or a sub's bare alias.
@@ -290,12 +303,7 @@ without forking the router. This is also what lets a missing-value error say
 type Handler<Ctx, Path = string> = (
 	ctx: Ctx,
 	input: { path: Path; args: string[]; flags: Flags }
-) => Promise<void | Notice>;
-
-interface Notice {
-	message: string;
-	level: "info" | "warning" | "error";
-}
+) => Promise<void>;
 ```
 
 - `Ctx` is generic: consumers instantiate it with their own context type
@@ -310,8 +318,8 @@ interface Notice {
   id, which no route ever targets. If a consumer's derivation proves fragile,
   the fallback is a hand-declared `type Path = "cookies/import" | …` plus a test
   that the spec and the union agree.
-- Handlers are async, receive `ctx`, and may emit several messages. Returning a
-  `Notice` is optional sugar.
+- Handlers are async, receive `ctx`, and may emit several messages through their
+  own context; the router never dispatches on their behalf.
 - Handlers never see raw text — no `raw`/`rest` field exists. The router takes
   the string pi hands `registerCommand`; from there every level receives
   structured `args`/`flags` only.
@@ -325,16 +333,20 @@ All read the same spec:
   leaf rule, it renders that rule's block instead: its `args` grammar, flags,
   arity and `details` — including for a matched `fallback` (tbox pins both:
   `mygroup --help` → `Usage: /tbox <group> on`, `list --help` →
-  `/tbox list [--flat] [--active|--inactive]`).
+  `/tbox list [--flat] [--active|--inactive]`). The path is the route form: rule
+  ids `/`-joined without the command name (`cookies/remove`), omitted or `""`
+  for the root — the same string `Route.path` and handler `input.path` carry, so
+  a handler re-renders help for its own path directly.
 - `usageLine(command, path?)` —
-  `"Usage: /" + (path ?? command.name) + " " + (the rule's args when path resolves to a rule, else the Command's usage)`
+  `"Usage: /" + <display path derived from the route-form path> + " " + (the rule's args when path resolves to a rule, else the Command's usage)`
   for `<cmd> --help`.
 - `menuLines(command)` — the bare-`/cmd` menu, one line per top-level rule that
   declares a `summary`. The home `bare` rule is the bare output, not a menu
   entry, and carries no summary; an echo `fallback` likewise stays out until it
   declares one. Menu membership is a visible spec decision; each family line
   carries a `--help` pointer.
-- `pointer(command, path?)` — `See: /web cookies --help.` used by error strings.
+- `pointer(command, path?)` — `See: /web cookies --help.` used by error strings
+  (route-form path, derived to the display form).
 - `describe(command)` — the `registerCommand` description. The grammar string
   lives in the spec, so the description and the help output cannot diverge.
 
@@ -344,7 +356,7 @@ family block; a verb-level `--help` (`/web cookies import --help`) renders that
 rule's usage/`details` block; every error ends with a pointer. `--help` is
 universal (any `--` token position). Bare `help` is never a keyword: it stays a
 legal payload (`/api secrets help` queries the domain `help`). For a sub-level,
-the renderers take the full path prefix (`web cookies`) to build the usage line;
+the renderers take the route path (`cookies`) to build the usage line;
 `describe(command)` applies to the root command only.
 
 ### Case policy
@@ -359,8 +371,12 @@ Reservation is implicit in rule order: literal `words` rules declared before a
 `fallback` match first, so `all on|off` shadows a KB literally named `all` with
 no extra mechanism. For consumers that must also reserve names at data-creation
 time (tbox rejects reserved group names, portal reserves profile names),
-`reservedLiterals(command)` derives the set from the spec — the declared
-literals at every level (including nested subs) plus every `then` enum value.
+`reservedLiterals(group)` derives the set from the spec — the declared `words`
+plus every `then` enum value **at the passed level**. Reservation is
+level-scoped: a literal is matched only at the level that declares it, so a
+caller passes the level whose data creation it validates (tbox's root for group
+names, portal's `profile` level for profile names); nested levels' literals
+never reserve there.
 
 ### Enum slots (`then`)
 
@@ -394,7 +410,7 @@ enum after the matched words:
 
 | Repo     | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Changelog                   |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| tbox     | help constants → spec; guard → router checks; menu/description generated; the pointed `--global` misuse error becomes the generic unknown-flag error; toggle, `group <name> <junk>` and `group list <junk>` misuse errors become the generic enum refusals; group names `show`, `save` and `clear` become reserved (the derived set is today's 15 plus the `defaults` sub's literals — an accepted narrowing); bare `/tbox focus` renders the generated `focus` family block instead of `FOCUS_USAGE`; bare `/tbox +` (empty toolset subject) becomes the word-prefix grammar refusal instead of `No toolset ""`; flags-only bare-level input (`/tbox --bogus`) becomes the unknown-flag error instead of the help dump; top-level enum-only reserved words (`on`, `off`, `edit`, `remove`, `release`, `restore`) become the fallback's handler-owned not-found error instead of the `Unknown subcommand` guard error; `src/reserved.ts` is deleted (the set is derived from the spec)                               | `### Changed`               |
+| tbox     | help constants → spec; guard → router checks; menu/description generated; the pointed `--global` misuse error becomes the generic unknown-flag error; toggle, `group <name> <junk>` and `group list <junk>` misuse errors become the generic enum refusals; group names `show`, `save` and `clear` stay unreserved (the derived set is level-scoped and equals today's 15 exactly); bare `/tbox focus` renders the generated `focus` family block instead of `FOCUS_USAGE`; bare `/tbox +` (empty toolset subject) becomes the word-prefix grammar refusal instead of `No toolset ""`; flags-only bare-level input (`/tbox --bogus`) becomes the unknown-flag error instead of the help dump; top-level enum-only reserved words (`on`, `off`, `edit`, `remove`, `release`, `restore`) become the fallback's handler-owned not-found error instead of the `Unknown subcommand` guard error; `src/reserved.ts` is deleted (the set is derived from the spec)                                                          | `### Changed`               |
 | host     | add `/api --help`; drop the bare `help` alias (un-shadows a domain named `help`); unknown subcommand moves from the switch's default arm to a declared terminal `fallback` (same status + menu + echo, now spec-declared) and no-argument misfires (`/api on junk`) and payload words beyond the declared arity (`secrets`/`verify`/`delete` silently ignore a third word today) and words beyond an echoed unknown subcommand become arity errors; pointers standardized; usage errors `warning` → `error`; oauth value flags move to `--flag=value` (`--code abc` → `--code=abc`) at the consumers _and_ the emitters — the `oauth-mint` escape-hatch hint, the paste and headless completion nudges and the `oauth` help strings re-emit `=` form, so nothing teaches the rejected space syntax; `bootstrap` becomes a sub (`bootstrap oauth <domain> <spec>`) whose bare-usage and unknown-mode outputs are preserved; bare multi-word specs are no longer re-joined, so a spec containing spaces must be quoted | `### Fixed` + `### Changed` |
 | portal   | quoting required for spaces in paths/names; `--confirm` becomes a flag and may appear anywhere; a flag-shaped token (`export --x`) becomes an unknown-flag error instead of silently naming the output file; profile names may no longer begin with `-` (`PROFILE_NAME_RE` tightened — a bug fix, accepted: a stored `defaultProfile` or existing profile whose name begins with `-` becomes invalid); three family help blocks; unknown verb and no-argument misfires (`/web on junk`) move from the switch's default arm to the declared terminal `fallback`, and words beyond the echoed unknown verb become arity errors (silently ignored today); bracket dumps → pointers; `install <other>` becomes the generic enum refusal; `browser-cookies.ts` "no quoting needed" comment flips                                                                                                                                                                                                                          | `### Added` + `### Changed` |
 | gnubrain | gains `--help`, unknown-flag errors and pointers; `USAGE`/`TOOLS_USAGE` → spec; wrong or missing `on\|off` verbs become the generic enum refusal; `dispatchKbCommand`'s input becomes pre-split tokens and its result vocabulary renames `severity` → `level` (exported-API break, no known external consumers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `### Added` + `### Changed` |
@@ -448,8 +464,9 @@ discovered on one repo, not three.
 2. `focus` becomes a sub-spec (`off | release | <group> | <+toolset>`) so both
    verbs are derivable literals.
 3. Delete `src/reserved.ts`; `groups.ts` calls `reservedLiterals(spec)`. Add a
-   test asserting the derived set equals today's 15-word `RESERVED_WORDS` plus
-   the `defaults` sub's `show`, `save`, `clear` — 18 words in all (§13.1).
+   test asserting the derived set equals today's 15-word `RESERVED_WORDS`
+   exactly (level-scoped — the `defaults` sub's literals never reserve at the
+   root; §13.1).
 4. `src/defaults.ts`'s `DEFAULTS_HELP` becomes a sub-spec whose `bare` rule
    delegates to `show`; the pure `handleDefaults` core switches its input from a
    raw string to structured tokens, staying testable without a text seam.
@@ -520,8 +537,8 @@ const web = defineCommand({
 `bare` rule whose handler delegates to `list`):
 
 ```ts
-const cookies = defineCommand({
-	name: "cookies",
+const cookies = {
+	// a Group: no `name` — the carrying rule's `id` is the identity
 	usage:
 		"list | clear [--confirm] | import [file] | export [file] | remove <name> [--confirm] | forget <domain> [--confirm]",
 	rules: [
@@ -559,7 +576,7 @@ const cookies = defineCommand({
 			flags: { known: ["confirm"] }
 		}
 	]
-});
+};
 ```
 
 ### 7.3 `/web profile`
@@ -568,8 +585,8 @@ Bare `/web profile` lists (a `bare` rule delegating to `list`); the single-word
 fallback is last:
 
 ```ts
-const profile = defineCommand({
-	name: "profile",
+const profile = {
+	// a Group: no `name` — the carrying rule's `id` is the identity
 	usage:
 		"list | create <name> | <name> | none | session | clear <name> | clear-all [--confirm] | delete <name> | prune [--confirm]",
 	rules: [
@@ -612,7 +629,7 @@ const profile = defineCommand({
 			maxPositional: 1
 		}
 	]
-});
+};
 ```
 
 ## 8. Phase 2 — host
@@ -713,9 +730,9 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
 4. Delete `cookie-curate.ts`'s `splitConfirm`; `--confirm` becomes a flag and
    may appear anywhere.
 5. Replace `storage-state.ts`'s hand-synced `RESERVED_PROFILE_NAMES` with
-   `reservedLiterals(profileSpec)`, tested to equal today's eight names;
-   `browser-profile.ts`'s reserved-names line in the error string is asserted
-   equal to the derived set in the same test.
+   `reservedLiterals(profileSpec)` (the profile level's `Group`), tested to
+   equal today's eight names; `browser-profile.ts`'s reserved-names line in the
+   error string is asserted equal to the derived set in the same test.
 6. Tighten `PROFILE_NAME_RE` to reject a leading hyphen
    (`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$`) and update its error message — the
    accepted bug fix behind §4's portal row. `sanitizeProfileName` also runs on
@@ -754,12 +771,12 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
    quoted names).
 4. Rename the result vocabulary `severity` → `level` everywhere the
    command-result vocabulary uses it (`kbCommand.ts`, `toolsets.ts`'s patch
-   result, and `index.ts`'s readers) so it matches `Notice` and tbox's
-   `InvocationResult`. `KbCommandResult` itself is not a `Notice` (it carries
-   state deltas); the handler consumes the snapshot fields and calls
-   `ctx.ui.notify` itself. The rename breaks the exported function's inferred
-   return type; it rides the same input-type break in one PR, with its five
-   `severity` test assertions updated alongside.
+   result, and `index.ts`'s readers) so it matches tbox's `InvocationResult`.
+   `KbCommandResult` itself is not a notification (it carries state deltas); the
+   handler consumes the snapshot fields and calls `ctx.ui.notify` itself. The
+   rename breaks the exported function's inferred return type; it rides the same
+   input-type break in one PR, with its five `severity` test assertions updated
+   alongside.
 
 ### Gates
 

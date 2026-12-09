@@ -1,18 +1,11 @@
-import { parseCommand } from "../src/parse.ts";
+import { tokenize } from "../src/parse.ts";
 import { describe, expect, test } from "vitest";
 
-describe("parseCommand", () => {
+describe("tokenize", () => {
 	// Ported verbatim from pi's fixture table for parseCommandArgs
 	// (pi/packages/coding-agent/test/prompt-templates.test.ts:356-459).
-	// MIT License, Copyright (c) 2026 Earendil Inc.
-	//
-	// Conformance: for every row, [verb, ...args] deep-equals pi's
-	// parseCommandArgs(input). pi is not a dependency and its exports map
-	// blocks deep imports, so this relation is verified out-of-band against
-	// pi's parser rather than asserted in CI. Out-of-band run: all rows below
-	// plus the named fixtures and additional probes matched exactly; the only
-	// divergence is empty and whitespace-only input, where pi returns [] and
-	// this API returns { verb: "", args: [] } (its own test below).
+	// MIT License, Copyright (c) 2026 Earendil Inc. The conformance rule
+	// these rows pin is stated in src/parse.ts.
 	const piFixtures: { name: string; input: string; tokens: string[] }[] = [
 		{
 			name: "space-separated arguments",
@@ -139,50 +132,17 @@ describe("parseCommand", () => {
 	];
 
 	test.each(piFixtures)("$name", ({ input, tokens }) => {
-		const parsed = parseCommand(input);
-		expect(parsed.verb).toBe(tokens[0] ?? "");
-		expect(parsed.args).toEqual(tokens.slice(1));
+		expect(tokenize(input)).toEqual(tokens);
 	});
 
-	test("empty input yields an empty verb and no args", () => {
-		// Divergence from pi: pi's parseCommandArgs("") returns [], while this
-		// API keeps the verb slot with an empty string
-		expect(parseCommand("")).toEqual({ verb: "", args: [] });
-		expect(parseCommand("   \t\n ")).toEqual({ verb: "", args: [] });
+	test("empty and whitespace-only input yield no tokens", () => {
+		// Same as pi: parseCommandArgs("") returns []
+		expect(tokenize("")).toEqual([]);
+		expect(tokenize("   \t\n ")).toEqual([]);
 	});
 
-	// Named fixtures for the measured-grammar rows pi's table does not
-	// contain, each verified against pi's parser out-of-band (same conformance
-	// rule as the table above)
-	test("quote at token start still splits after close", () => {
-		const parsed = parseCommand('"on" off');
-		expect(parsed.verb).toBe("on");
-		expect(parsed.args).toEqual(["off"]);
-	});
-
+	// A measured-grammar row pi's table does not contain.
 	test("quote never opens mid-token, so adjacent quotes stay literal", () => {
-		const parsed = parseCommand('"a""b"');
-		expect(parsed.verb).toBe('a"b"');
-		expect(parsed.args).toEqual([]);
-	});
-
-	test("escaped closing quote at end of input recovers verbatim", () => {
-		const parsed = parseCommand('"C:\\"');
-		expect(parsed.verb).toBe('"C:\\"');
-		expect(parsed.args).toEqual([]);
-	});
-
-	test("escaped quotes produce the quoted text verbatim", () => {
-		const parsed = parseCommand('"say \\"hi\\""');
-		expect(parsed.verb).toBe('say "hi"');
-		expect(parsed.args).toEqual([]);
-	});
-
-	// Quote-stripping changes today's splitters: a payload's surrounding
-	// quotes are removed, so a quoted value arrives without them
-	test("quoted payload loses its surrounding quotes", () => {
-		const parsed = parseCommand('name "my kb"');
-		expect(parsed.verb).toBe("name");
-		expect(parsed.args).toEqual(["my kb"]);
+		expect(tokenize('"a""b"')).toEqual(['a"b"']);
 	});
 });

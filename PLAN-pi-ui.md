@@ -1,10 +1,10 @@
 # pi-input `./ui` — picker engine and presets (target `0.2.0`)
 
 > Status: **parked.** This design is deliberately not part of the `0.1.0` plan
-> ([PLAN-pi-input.md](PLAN-pi-input.md)); it is not under review and will not be
-> reviewed until the `0.1.0` branch lands. The design below is the draft state
-> as of the v1 plan review; the open review findings in the appendix are
-> unresolved.
+> ([PLAN-pi-input-migration.md](PLAN-pi-input-migration.md)); it is not under
+> review and will not be reviewed until the `0.1.0` branch lands. The design
+> below is the draft state as of the v1 plan review; the open review findings in
+> the appendix are unresolved.
 
 ## 1. The duplication (evidence, from the v1 plan census)
 

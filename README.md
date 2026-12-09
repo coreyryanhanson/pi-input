@@ -8,8 +8,7 @@ and usage — eliminating the CLI plumbing every pi extension repeats.
 extension imports. Your extension owns the command semantics, the status output,
 and the user-facing surfaces.
 
-> **Status:** `0.1.0` is under development; the `pi-input/command` contract and
-> its grammar specification land with the first release.
+> **Status:** `0.1.0` is under development.
 
 ---
 
@@ -53,17 +52,7 @@ grammar, pinned by fixtures ported from pi's own test table:
   quoted mid-token.
 - Unterminated quotes recover: the quote becomes literal text and the space
   still splits (`"a b` → the token `"a`, then `b`).
-- The first token after quote processing is the verb; the rest are arguments.
-  Empty or whitespace-only input yields an empty verb and no arguments.
-
-**The `--` caveat:** quote stripping is lexical, so there is no quoting
-exception for flag syntax — `"--x"` is the same token as `--x`. Any token
-starting with `--` is a flag, never a positional or payload, and value flags
-carry their value inline (`--code=abc`). A value containing a space must quote
-the whole flag token (`"--code=a b"`), not the value alone (`--code="a b"`
-yields the value `"a` plus a stray `b"`). File paths — the realistic
-`--`-prefixed-shaped payloads — are addressed with the `./name` convention or an
-absolute path, neither of which starts with `--`.
+- Empty or whitespace-only input yields no tokens.
 
 ---
 
@@ -108,7 +97,8 @@ type WebPath = import("pi-input/command").CommandPaths<typeof web>;
   in payload position stay handler-owned data.
 - `fallback` — matches whatever remains at its level (after ≥1 word); declared
   last, it is the declared unknown-input arm (the menu-echo idiom). With no
-  fallback, unmatched words are the unknown-input error.
+  fallback, unmatched words are the unknown-input error; flags present at that
+  level are diagnosed first, as the unknown-flag error.
 - `bare` — matches only when no words remain at its level; carries the home
   behavior (live status + menu, or a sub's list alias). Where no `bare` rule is
   declared, the menu renders instead.
@@ -122,7 +112,11 @@ sub-carrying rule. A bare `--help` token renders the deepest matched help block
 and stops, before flag resolution or arity checks. Declared bool flags map to
 `true`; declared value flags require `--name=value` (a bare `--name` is a
 missing-value error, `--name=` an empty-value error); any other `--` token is an
-unknown-flag error.
+unknown-flag error. Quote stripping is lexical, so `"--x"` is the same flag
+token as `--x`; a value containing a space must quote the whole flag token
+(`"--code=a b"` — `--code="a b"` yields the value `"a` plus a stray `b"`).
+`--`-shaped payloads — realistically file paths — are addressed with the
+`./name` convention or an absolute path, neither of which starts with `--`.
 
 ### Closed verb slots (`then`)
 
@@ -157,22 +151,24 @@ const handlers: Handlers<typeof web, MyCtx> = {
 
 const r = route(web, args); // args is what pi hands the registerCommand handler
 if (r.kind === "run") {
-	const notice = await handlers[r.path](ctx, {
+	await handlers[r.path](ctx, {
 		path: r.path,
 		args: r.args,
 		flags: r.flags
 	});
-	if (notice) ctx.ui.notify(notice.message, notice.level);
 } else {
 	ctx.ui.notify(r.message, r.level); // help and error routes are notices
 }
 ```
 
 Error routes carry a structural `reason` (`unknown-flag`, `missing-value`,
-`empty-value`, `arity`, `enum`, `empty-subject`, `unknown-input`) and a
-default-rendered message; every error ends with a pointer
+`empty-value`, `arity`, `enum`, `empty-subject`, `unknown-input`), the
+route-form `path` of the level that rejected the input (`""` at the command
+root), and a default-rendered message; every error ends with a pointer
 (`See: /web cookies --help.`). Vocabulary stays caller-owned: override the
-wording per reason at the dispatch site without forking the router.
+wording per reason at the dispatch site without forking the router — the `path`
+field lets an overridden message rebuild the pointer and lets dispatch branch
+per family without string-parsing.
 
 ### Help renderers
 
@@ -180,18 +176,31 @@ All read the same spec, so help cannot drift from dispatch:
 
 - `helpText(command, path?)` — the per-family block, or a leaf rule's block
   (`args` grammar, flags, `details`) when the path resolves to a rule.
-- `usageLine(command, path?)` — `"Usage: /web cookies remove <name>"`.
+- `usageLine(command, path?)` — `usageLine(web, "cookies/remove")` →
+  `"Usage: /web cookies remove <name>"`.
 - `menuLines(command)` — one line per rule that declares a `summary`, each with
   a `--help` pointer.
-- `pointer(command, path?)` — `See: /web cookies --help.`
+- `pointer(command, path?)` — `pointer(web, "cookies")` →
+  `See: /web cookies --help.` Like every renderer, the path must resolve; a
+  malformed path throws.
 - `describe(command)` — the `registerCommand` description, derived from the
   spec's grammar.
-- `reservedLiterals(command)` — the reserved words derived from the spec: the
-  declared `words` at every level plus every `then` enum value, for
-  data-creation-time validation.
+- `reservedLiterals(group)` — the reserved literals derived from one grammar
+  level: the declared `words` plus every `then` enum value at that level, for
+  data-creation-time validation. Reservation is level-scoped — a literal is
+  matched only at the level that declares it — so pass the level whose data
+  creation you validate (the root for group names, the `profile` level for
+  profile names); nested levels' literals never reserve there.
 
-Renderer paths are the command name plus rule ids, space joined
-(`web cookies remove`). Note for lint setups: the spec field `then` can trip
+Renderer paths are the route path: rule ids `/`-joined without the command name
+(`cookies/remove`), omitted for the root — the same form `Route.path` and
+handler `input.path` use, so a handler can re-render help for its own path with
+`helpText(command, input.path)`. Every rendered invocation — usage lines, menu
+entries, error sentences and pointers — derives from the typed match (the
+declared `words`, the prefix glyph), never from the rule id: bare and fallback
+rules render as their level's address, so any text the engine renders routes
+back when typed. Rule ids stay internal identity (handler keys, route paths) and
+need not be typeable. Note for lint setups: the spec field `then` can trip
 `no-thenable` lints — disable that rule for files that declare specs.
 
 ---
@@ -200,4 +209,4 @@ Renderer paths are the command name plus rule ids, space joined
 
 The full design, the consumer migration plan (tbox, host, portal, gnubrain), and
 the admission rules for new subpaths live in
-[PLAN-pi-input.md](PLAN-pi-input.md).
+[PLAN-pi-input-migration.md](PLAN-pi-input-migration.md).

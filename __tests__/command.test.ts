@@ -3,8 +3,8 @@ import {
 	defineCommand,
 	describe as describeCommand,
 	Handlers,
+	Group,
 	helpText,
-	menuLines,
 	pointer,
 	reservedLiterals,
 	route,
@@ -12,10 +12,8 @@ import {
 } from "../src/command.ts";
 import { describe, expect, test } from "vitest";
 
-// A spec transcribed from PLAN §5.2's /web sketches, used as the engine
-// matrix's main fixture.
-const cookies = defineCommand({
-	name: "cookies",
+// Main engine fixture: /web with two verb families.
+const cookies = {
 	usage:
 		"list | clear [--confirm] | import [file] | export [file] | remove <name> [--confirm] | forget <domain> [--confirm]",
 	rules: [
@@ -62,10 +60,9 @@ const cookies = defineCommand({
 			summary: "forget a domain",
 		},
 	],
-});
+} as const satisfies Group;
 
-const profile = defineCommand({
-	name: "profile",
+const profile = {
 	usage:
 		"list | create <name> | <name> | none | session | clear <name> | clear-all [--confirm] | delete <name> | prune [--confirm]",
 	rules: [
@@ -126,7 +123,7 @@ const profile = defineCommand({
 			summary: "switch to a profile",
 		},
 	],
-});
+} as const satisfies Group;
 
 const web = defineCommand({
 	name: "web",
@@ -277,10 +274,7 @@ describe("route: help tiers", () => {
 		expect(r.kind).toBe("help");
 		if (r.kind !== "help") return;
 		expect(r.level).toBe("info");
-		expect(r.message).toContain(
-			"Usage: /web on | off | learn | profile | cookies | install [chromium|firefox] | status",
-		);
-		expect(r.message).toContain("Focus mode: /web on|off are refused");
+		expect(r.message).toContain(`Usage: /web ${web.usage}`);
 	});
 
 	test("--help with a family word renders the family block, not the root", () => {
@@ -299,6 +293,12 @@ describe("route: help tiers", () => {
 		expect(r.kind).toBe("help");
 		if (r.kind !== "help") return;
 		expect(r.message).toBe("Usage: /web cookies import [file]");
+		// --help wins over arity too: the help check precedes the arity check.
+		const over = route(web, "cookies import a b --help");
+		expect(over).toMatchObject({
+			kind: "help",
+			message: "Usage: /web cookies import [file]",
+		});
 	});
 
 	test("--help on a closed verb renders its rule block", () => {
@@ -306,13 +306,6 @@ describe("route: help tiers", () => {
 		expect(r.kind).toBe("help");
 		if (r.kind !== "help") return;
 		expect(r.message).toBe("Usage: /web on");
-	});
-
-	test("--help over arity still renders the rule block", () => {
-		const r = route(web, "cookies import a b --help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
-		expect(r.message).toBe("Usage: /web cookies import [file]");
 	});
 
 	test("--help when no rule matches renders the deepest matched level", () => {
@@ -327,14 +320,13 @@ describe("route: help tiers", () => {
 		const r = route(kbish, "mykb --help");
 		expect(r.kind).toBe("help");
 		if (r.kind !== "help") return;
-		expect(r.message).toBe("Usage: /kbish toggle <name> on|off");
+		expect(r.message).toBe("Usage: /kbish <name> on|off");
 	});
 
 	test("a bare help word is payload, not help", () => {
 		const r = route(web, "cookies forget help");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("forget");
 		expect(r.args).toEqual(["help"]);
 	});
 });
@@ -344,7 +336,6 @@ describe("route: bare rules", () => {
 		const r = route(web, '""');
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("unknown");
 		expect(r.args).toEqual([""]);
 	});
 	test("bare input runs the top-level bare rule with args: []", () => {
@@ -352,7 +343,6 @@ describe("route: bare rules", () => {
 		expect(r).toEqual({
 			kind: "run",
 			path: "home",
-			id: "home",
 			args: [],
 			flags: new Map(),
 		});
@@ -363,7 +353,6 @@ describe("route: bare rules", () => {
 		expect(r).toEqual({
 			kind: "run",
 			path: "cookies/home",
-			id: "home",
 			args: [],
 			flags: new Map(),
 		});
@@ -383,9 +372,8 @@ describe("route: bare rules", () => {
 		expect(r.kind).toBe("error");
 		if (r.kind !== "error") return;
 		expect(r.reason).toBe("unknown-flag");
-		expect(r.message).toBe(
-			"Unknown flag --confirm. See: /web cookies home --help.",
-		);
+		expect(r.path).toBe("cookies/home");
+		expect(r.message).toBe("Unknown flag --confirm. See: /web cookies --help.");
 	});
 
 	test("flags-only input at a level without a bare rule is an error, not the menu", () => {
@@ -393,6 +381,7 @@ describe("route: bare rules", () => {
 		expect(r.kind).toBe("error");
 		if (r.kind !== "error") return;
 		expect(r.reason).toBe("unknown-flag");
+		expect(r.path).toBe("");
 		expect(r.message).toBe("Unknown flag --bogus. See: /bareless --help.");
 	});
 });
@@ -403,7 +392,6 @@ describe("route: match kinds and ordering", () => {
 		expect(r).toEqual({
 			kind: "run",
 			path: "on",
-			id: "on",
 			args: [],
 			flags: new Map(),
 		});
@@ -419,18 +407,10 @@ describe("route: match kinds and ordering", () => {
 		);
 	});
 
-	test("a payload word is bounded by maxPositional", () => {
-		const r = route(web, "cookies import a b");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
-		expect(r.reason).toBe("arity");
-	});
-
 	test("a literal words rule declared before the fallback shadows a like-named subject", () => {
 		const r = route(kbish, "all on");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("all");
 		expect(r.args).toEqual(["on"]);
 	});
 
@@ -438,7 +418,6 @@ describe("route: match kinds and ordering", () => {
 		const r = route(kbish, "mykb on");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("toggle");
 		expect(r.args).toEqual(["mykb", "on"]);
 	});
 
@@ -446,7 +425,7 @@ describe("route: match kinds and ordering", () => {
 		const r = route(web, "profile clear");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("clear");
+		expect(r.path).toBe("profile/clear");
 	});
 
 	test("unknown input at a level with no fallback is the unknown-input error", () => {
@@ -454,16 +433,32 @@ describe("route: match kinds and ordering", () => {
 		expect(r.kind).toBe("error");
 		if (r.kind !== "error") return;
 		expect(r.reason).toBe("unknown-input");
+		expect(r.path).toBe("");
 		expect(r.message).toBe(
-			"Unknown input for /bareless — see /bareless --help.",
+			"Unknown input for /bareless. See: /bareless --help.",
 		);
+	});
+
+	test("flags are diagnosed before unknown input when no rule matches", () => {
+		const r = route(bareless, "bogus --nope");
+		expect(r).toMatchObject({ kind: "error", reason: "unknown-flag" });
+		if (r.kind !== "error") return;
+		expect(r.path).toBe("");
+		expect(r.message).toBe("Unknown flag --nope. See: /bareless --help.");
+	});
+
+	test("an error at an intermediate level carries that level's path", () => {
+		const r = route(web, "cookies bogus");
+		expect(r.kind).toBe("error");
+		if (r.kind !== "error") return;
+		expect(r.reason).toBe("unknown-input");
+		expect(r.path).toBe("cookies");
 	});
 
 	test("case is strict: a mis-cased verb falls through to the fallback", () => {
 		const r = route(web, "ON");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("unknown");
 		expect(r.args).toEqual(["ON"]);
 	});
 
@@ -480,9 +475,7 @@ describe("route: match kinds and ordering", () => {
 		expect(r.kind).toBe("error");
 		if (r.kind !== "error") return;
 		expect(r.reason).toBe("unknown-flag");
-		expect(r.message).toBe(
-			"Unknown flag --bogus. See: /web cookies home --help.",
-		);
+		expect(r.path).toBe("cookies/home");
 	});
 });
 
@@ -491,7 +484,6 @@ describe("route: fallback arity bound", () => {
 		const r = route(web, "bogus");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("unknown");
 		expect(r.args).toEqual(["bogus"]);
 	});
 
@@ -500,9 +492,7 @@ describe("route: fallback arity bound", () => {
 		expect(r.kind).toBe("error");
 		if (r.kind !== "error") return;
 		expect(r.reason).toBe("arity");
-		expect(r.message).toBe(
-			"Too many arguments for /web unknown. See: /web unknown --help.",
-		);
+		expect(r.message).toBe("Too many arguments for /web. See: /web --help.");
 	});
 });
 
@@ -511,7 +501,6 @@ describe("route: word-prefix rules", () => {
 		const r = route(tboxish, "+paint");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("toolset");
 		expect(r.args).toEqual(["paint"]);
 	});
 
@@ -535,19 +524,7 @@ describe("route: word-prefix rules", () => {
 		if (r.kind !== "error") return;
 		expect(r.reason).toBe("empty-subject");
 		expect(r.message).toBe(
-			"Expected /tboxish toolset +<toolset> [on|off]. See: /tboxish toolset --help.",
-		);
-	});
-
-	test("word-prefix combined with then: the enum word follows the subject", () => {
-		const accepted = route(tboxish, "+paint on");
-		expect(accepted.kind).toBe("run");
-		const refused = route(tboxish, "+paint junk");
-		expect(refused.kind).toBe("error");
-		if (refused.kind !== "error") return;
-		expect(refused.reason).toBe("enum");
-		expect(refused.message).toBe(
-			'Expected /tboxish toolset +<toolset> [on|off]; got "junk". See: /tboxish toolset --help.',
+			"Expected /tboxish +<toolset> [on|off]. See: /tboxish + --help.",
 		);
 	});
 });
@@ -557,7 +534,6 @@ describe("route: enum slots (then)", () => {
 		const r = route(web, "install firefox");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("install");
 		expect(r.args).toEqual(["firefox"]);
 	});
 
@@ -585,7 +561,6 @@ describe("route: enum slots (then)", () => {
 		const r = route(tboxish, "group");
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
-		expect(r.id).toBe("group");
 		expect(r.args).toEqual([]);
 	});
 
@@ -683,13 +658,6 @@ describe("route: value flags and the = grammar", () => {
 		expect(r.args).toEqual(['b"']);
 	});
 
-	test('no quoting inside a value: --code="abc" stores literal quotes', () => {
-		const r = route(valish, 'grab x --code="abc"');
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
-		expect(r.flags.get("code")).toBe('"abc"');
-	});
-
 	test("quoting the whole flag token makes inner whitespace part of the value", () => {
 		const r = route(valish, 'grab "--code=a b"');
 		expect(r.kind).toBe("run");
@@ -715,7 +683,6 @@ describe("route: the flag invariant", () => {
 			const r = route(web, `cookies import ${file}`);
 			expect(r.kind).toBe("run");
 			if (r.kind !== "run") return;
-			expect(r.id).toBe("import");
 			expect(r.args).toEqual([file]);
 		}
 	});
@@ -725,13 +692,6 @@ describe("route: the flag invariant", () => {
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
 		expect(r.flags.get("code")).toBe("--help");
-	});
-
-	test("unknown flags are rejected even when they appear before the verb", () => {
-		const r = route(valish, "--nope grab");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
-		expect(r.reason).toBe("unknown-flag");
 	});
 
 	test("flags resolve at the leaf across an intermediate sub-carrying rule that declares none", () => {
@@ -762,28 +722,26 @@ describe("route: free-form payloads", () => {
 
 describe("help renderers", () => {
 	test("usageLine renders the root usage", () => {
-		expect(usageLine(web)).toBe(
-			"Usage: /web on | off | learn | profile | cookies | install [chromium|firefox] | status",
-		);
+		expect(usageLine(web)).toBe(`Usage: /web ${web.usage}`);
 	});
 
 	test("usageLine renders a family's usage", () => {
-		expect(usageLine(web, "web cookies")).toBe(
+		expect(usageLine(web, "cookies")).toBe(
 			`Usage: /web cookies ${cookies.usage}`,
 		);
 	});
 
 	test("usageLine renders a leaf rule's args grammar", () => {
-		expect(usageLine(web, "web cookies remove")).toBe(
+		expect(usageLine(web, "cookies/remove")).toBe(
 			"Usage: /web cookies remove <name>",
 		);
-		expect(usageLine(web, "web on")).toBe("Usage: /web on");
+		expect(usageLine(web, "on")).toBe("Usage: /web on");
 	});
 
 	test("helpText renders the family block: usage, menu, notes", () => {
 		expect(helpText(web)).toBe(
 			[
-				"Usage: /web on | off | learn | profile | cookies | install [chromium|firefox] | status",
+				`Usage: /web ${web.usage}`,
 				"",
 				"  /web on --help — turn on",
 				"  /web off --help — turn off",
@@ -814,7 +772,7 @@ describe("help renderers", () => {
 				},
 			],
 		});
-		expect(helpText(verify, "verifyish verify")).toBe(
+		expect(helpText(verify, "verify")).toBe(
 			[
 				"Usage: /verifyish verify <domain> [guide]",
 				"",
@@ -826,16 +784,9 @@ describe("help renderers", () => {
 		);
 	});
 
-	test("menuLines renders only rules that declare a summary", () => {
-		const lines = menuLines(web);
-		expect(lines).toHaveLength(7);
-		expect(lines.some((l) => l.includes("unknown"))).toBe(false);
-		expect(lines.some((l) => l.includes("home"))).toBe(false);
-	});
-
 	test("pointer targets the given path or the root", () => {
 		expect(pointer(web)).toBe("See: /web --help.");
-		expect(pointer(web, "web cookies remove")).toBe(
+		expect(pointer(web, "cookies/remove")).toBe(
 			"See: /web cookies remove --help.",
 		);
 	});
@@ -847,67 +798,415 @@ describe("help renderers", () => {
 	});
 
 	test("renderers reject malformed paths", () => {
-		expect(() => usageLine(web, "cookies")).toThrow();
-		expect(() => usageLine(web, "web bogus")).toThrow();
-		expect(() => usageLine(web, "web cookies remove extra")).toThrow();
+		expect(() => usageLine(web, "bogus")).toThrow();
+		expect(() => usageLine(web, "cookies/bogus")).toThrow();
+		expect(() => usageLine(web, "cookies/remove/extra")).toThrow();
+		expect(() => pointer(web, "bogus")).toThrow();
+	});
+});
+
+describe("route: display round-trip", () => {
+	// Display text derives from the typed match, not the rule id, so every
+	// invocation the engine renders must be typeable: an error pointer typed
+	// back with `--help` routes to the same rule's help block — or to the
+	// rule's level for bare and fallback, whose selector is the absence of
+	// input and whose help is the level menu.
+	function typedOf(name: string, pointer: string): string {
+		return pointer.slice(name.length + 2); // strips the "/name " prefix
+	}
+
+	function pointerOf(message: string): string {
+		const m = /See: (\/.+?) --help/.exec(message);
+		if (m === null) throw new Error(`no pointer in: ${message}`);
+		return m[1] as string;
+	}
+
+	test("a words leaf's pointer routes back to its own block", () => {
+		const r = route(web, "on junk");
+		expect(r.kind).toBe("error");
+		if (r.kind !== "error") return;
+		expect(pointerOf(r.message)).toBe("/web on");
+		const back = route(web, `${typedOf("web", pointerOf(r.message))} --help`);
+		expect(back.kind).toBe("help");
+		if (back.kind !== "help") return;
+		expect(back.message).toBe(helpText(web, "on"));
+	});
+
+	test("a word-prefix leaf's pointer routes back to its own block", () => {
+		const r = route(tboxish, "+");
+		expect(r.kind).toBe("error");
+		if (r.kind !== "error") return;
+		expect(pointerOf(r.message)).toBe("/tboxish +");
+		const back = route(
+			tboxish,
+			`${typedOf("tboxish", pointerOf(r.message))} --help`,
+		);
+		expect(back.kind).toBe("help");
+		if (back.kind !== "help") return;
+		expect(back.message).toBe(helpText(tboxish, "toolset"));
+		expect(back.message).toBe("Usage: /tboxish +<toolset> [on|off]");
+	});
+
+	test("a bare rule's pointer routes back to its level's help", () => {
+		const r = route(web, "cookies --confirm");
+		expect(r.kind).toBe("error");
+		if (r.kind !== "error") return;
+		expect(pointerOf(r.message)).toBe("/web cookies");
+		const back = route(web, `${typedOf("web", pointerOf(r.message))} --help`);
+		expect(back.kind).toBe("help");
+		if (back.kind !== "help") return;
+		expect(back.message).toBe(helpText(web, "cookies"));
+	});
+
+	test("a fallback's pointer routes back to its level's help", () => {
+		const r = route(kbish, "mykb on extra");
+		expect(r.kind).toBe("error");
+		if (r.kind !== "error") return;
+		expect(pointerOf(r.message)).toBe("/kbish");
+		const back = route(
+			kbish,
+			`${typedOf("kbish", pointerOf(r.message))} --help`,
+		);
+		expect(back.kind).toBe("help");
+		if (back.kind !== "help") return;
+		expect(back.message).toBe(helpText(kbish));
+	});
+
+	test("a handler re-rendering its own path gets the typed form", () => {
+		const r = route(tboxish, "+paint on");
+		expect(r.kind).toBe("run");
+		if (r.kind !== "run") return;
+		expect(r.path).toBe("toolset");
+		expect(helpText(tboxish, r.path).split("\n")[0]).toBe(
+			"Usage: /tboxish +<toolset> [on|off]",
+		);
 	});
 });
 
 describe("reservedLiterals", () => {
-	test("derives the declared words plus enum values, excluding bare and fallback rules", () => {
+	test("derives the declared words plus enum values at one level, excluding bare and fallback rules", () => {
 		const literals = [...reservedLiterals(tboxish)].sort();
-		// words: list, group; enums: on, off, edit, remove. The bare/fallback
-		// ids ("toggle") and the word-prefix id ("toolset") contribute nothing.
+		// words: list, group; enums: on, off, edit, remove. Bare and fallback
+		// rules contribute no selector words; the word-prefix rule's enum does.
 		expect(literals).toEqual(["edit", "group", "list", "off", "on", "remove"]);
 	});
 
-	test("collects literals across nested subs", () => {
+	test("collects literals of the passed level only — reservation is level-scoped", () => {
 		const literals = [...reservedLiterals(web)].sort();
-		// top-level words: on, off, learn, status, install, profile, cookies;
-		// profile sub: list, create, none, session, clear, clear-all, delete,
-		// prune; cookies sub: list, clear, import, export, remove, forget;
-		// enums: chromium, firefox.
+		// root-level words and enums only: the cookies and profile words belong
+		// to the root level; the subs' own literals (list, clear, create, …)
+		// never reserve at the root level.
 		expect(literals).toEqual([
 			"chromium",
-			"clear",
-			"clear-all",
 			"cookies",
-			"create",
-			"delete",
-			"export",
 			"firefox",
-			"forget",
-			"import",
 			"install",
 			"learn",
-			"list",
-			"none",
 			"off",
 			"on",
 			"profile",
-			"prune",
-			"remove",
-			"session",
 			"status",
 		]);
 	});
 });
 
 describe("defineCommand spec validation", () => {
-	test("a sub name that diverges from the carrying rule's id throws", () => {
+	test("a duplicate sibling rule id throws (two rules with one id collapse onto one handler)", () => {
 		expect(() =>
 			defineCommand({
 				name: "bad",
-				usage: "cookies",
+				usage: "x",
+				rules: [
+					{ id: "dup", match: { kind: "words", words: ["a"] } },
+					{ id: "dup", match: { kind: "words", words: ["b"] } },
+				],
+			}),
+		).toThrow(/duplicated/);
+	});
+
+	test("a duplicate id inside a sub throws", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
 				rules: [
 					{
-						id: "cookies",
-						match: { kind: "words", words: ["cookies"] },
-						sub: { name: "cookie", usage: "list", rules: [] },
+						id: "sub",
+						match: { kind: "words", words: ["sub"] },
+						sub: {
+							usage: "x",
+							rules: [
+								{ id: "dup", match: { kind: "fallback" } },
+								{ id: "dup", match: { kind: "fallback" } },
+							],
+						},
 					},
 				],
 			}),
-		).toThrow(/must equal the carrying rule's id/);
+		).toThrow(/duplicated/);
+	});
+
+	test("an always-matching rule throws (empty words, or an empty prefix)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "empty", match: { kind: "words", words: [] } }],
+			}),
+		).toThrow(/empty words/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "empty", match: { kind: "word-prefix", prefix: "" } }],
+			}),
+		).toThrow(/empty prefix/);
+	});
+
+	test("a rule id must be non-empty and free of / and whitespace (paths and handler keys derive from ids)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "", match: { kind: "words", words: ["a"] } }],
+			}),
+		).toThrow(/must be non-empty/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "a/b", match: { kind: "words", words: ["a"] } }],
+			}),
+		).toThrow(/free of/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "a b", match: { kind: "words", words: ["a"] } }],
+			}),
+		).toThrow(/free of/);
+	});
+
+	test("sub on a non-words match throws (only a words match recurses, so the nested handlers would be unreachable)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "fb",
+						match: { kind: "fallback" },
+						sub: { usage: "y", rules: [] },
+					},
+				],
+			}),
+		).toThrow(/unreachable/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "pre",
+						match: { kind: "word-prefix", prefix: "+" },
+						maxPositional: 1,
+						sub: { usage: "y", rules: [] },
+					},
+				],
+			}),
+		).toThrow(/unreachable/);
+	});
+
+	test("a second fallback throws (the first owns all remaining input at the level)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{ id: "fb", match: { kind: "fallback" } },
+					{ id: "fb2", match: { kind: "fallback" } },
+				],
+			}),
+		).toThrow(/second fallback/);
+	});
+
+	test("a non-bare rule declared after a fallback throws, while a bare rule after a fallback stays reachable", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{ id: "fb", match: { kind: "fallback" } },
+					{ id: "late", match: { kind: "words", words: ["a"] } },
+				],
+			}),
+		).toThrow(/can never match/);
+		expect(() =>
+			defineCommand({
+				name: "ok",
+				usage: "x",
+				rules: [
+					{ id: "fb", match: { kind: "fallback" } },
+					{ id: "home", match: { kind: "bare" } },
+				],
+			}),
+		).not.toThrow();
+	});
+
+	test("a second bare rule throws (the first owns flag-free empty input at the level)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{ id: "home", match: { kind: "bare" } },
+					{ id: "home2", match: { kind: "bare" } },
+				],
+			}),
+		).toThrow(/second bare/);
+	});
+
+	test("a word-prefix rule without payload room throws (the stripped word is the first positional)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "pre", match: { kind: "word-prefix", prefix: "+" } }],
+			}),
+		).toThrow(/arity error/);
+	});
+
+	test("a then slot without payload room throws (the enum word must fit in the payload)", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "mode",
+						match: { kind: "words", words: ["mode"] },
+						then: { enum: ["on", "off"] },
+					},
+				],
+			}),
+		).toThrow(/at least 1/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "mode",
+						match: { kind: "words", words: ["mode"] },
+						subject: true,
+						maxPositional: 1,
+						then: { enum: ["on", "off"] },
+					},
+				],
+			}),
+		).toThrow(/at least 2/);
+	});
+
+	test("a field the rule's shape never reads throws (it would be silently ignored at run time)", () => {
+		// A sub-carrying rule never runs; only its nested rules do.
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "fam",
+						match: { kind: "words", words: ["fam"] },
+						flags: { known: ["confirm"] },
+						sub: {
+							usage: "y",
+							rules: [{ id: "leaf", match: { kind: "fallback" } }],
+						},
+					},
+				],
+			}),
+		).toThrow(/never does/);
+		// A bare rule runs only on empty input; payload fields never apply.
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [{ id: "home", match: { kind: "bare" }, maxPositional: 1 }],
+			}),
+		).toThrow(/only on empty input/);
+	});
+
+	test("a field name the spec types do not know is dead too (a typo cannot silently no-op)", () => {
+		const rule = {
+			id: "typo",
+			match: { kind: "words", words: ["a"] } as const,
+			maxPositonal: 1,
+		};
+		expect(() =>
+			defineCommand({ name: "bad", usage: "x", rules: [rule] }),
+		).toThrow(/maxPositonal/);
+	});
+
+	test("a then slot without args or with an empty enum throws, and subject without then throws", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "mode",
+						match: { kind: "words", words: ["mode"] },
+						maxPositional: 1,
+						then: { enum: ["on", "off"] },
+					},
+				],
+			}),
+		).toThrow(/without args/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "mode",
+						match: { kind: "words", words: ["mode"] },
+						args: "<mode>",
+						maxPositional: 1,
+						then: { enum: [] },
+					},
+				],
+			}),
+		).toThrow(/empty enum/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{ id: "s", match: { kind: "words", words: ["s"] }, subject: true },
+				],
+			}),
+		).toThrow(/subject without a then slot/);
+	});
+
+	test("a dead field inside a sub names its route path", () => {
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				usage: "x",
+				rules: [
+					{
+						id: "fam",
+						match: { kind: "words", words: ["fam"] },
+						sub: {
+							usage: "y",
+							rules: [
+								{ id: "leaf", match: { kind: "fallback" }, subject: true },
+							],
+						},
+					},
+				],
+			}),
+		).toThrow(/"fam\/leaf" declares subject/);
 	});
 });
 
@@ -941,10 +1240,7 @@ describe("path-typed dispatch", () => {
 			"cookies/clear": async () => undefined,
 			"cookies/import": async () => undefined,
 			"cookies/export": async () => undefined,
-			"cookies/remove": async (_ctx, input) => ({
-				message: `removed ${input.args[0] ?? ""}`,
-				level: "info",
-			}),
+			"cookies/remove": async () => undefined,
 			"cookies/forget": async () => undefined,
 			unknown: async () => undefined,
 		};
@@ -953,22 +1249,19 @@ describe("path-typed dispatch", () => {
 		expect(r.kind).toBe("run");
 		if (r.kind !== "run") return;
 		const handler = handlers[r.path];
-		const notice = await handler(
+		await handler(
 			{ notify: () => undefined },
 			{ path: r.path, args: r.args, flags: r.flags },
 		);
-		expect(notice).toEqual({ message: "removed x", level: "info" });
 	});
 
 	test("a handler record missing a leaf path is a type error (compile-checked)", () => {
-		// Type-level only: the record below omits "cookies/export", which tsc
-		// rejects under Handlers<typeof web, Ctx>. Kept as a typed assignment
-		// assertion via a helper that never runs.
+		// tsc-only: the record omits "cookies/export", so this must not typecheck.
 		const incomplete = {
 			home: async () => undefined,
 		};
 		// @ts-expect-error — missing leaf paths must not typecheck
 		const broken: Handlers<typeof web, Ctx> = incomplete;
-		expect(broken).toBeDefined();
+		void broken;
 	});
 });

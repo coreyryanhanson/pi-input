@@ -1,25 +1,15 @@
 /**
  * The command-argument tokenizer for `pi-input/command`.
  *
- * Conformance rule: for any input containing at least one token,
- * `[verb, ...args]` deep-equals pi's `parseCommandArgs`
- * (`pi/packages/coding-agent/src/core/prompt-templates.ts`). The grammar is
- * pinned by the fixture table in `__tests__/parse.test.ts`; pi itself is not a
- * dependency and its exports map blocks deep imports, so parity is verified
- * out-of-band rather than in CI. The single divergence is empty or
- * whitespace-only input, where pi returns `[]` and this API returns
- * `{ verb: "", args: [] }`.
+ * Conformance rule: `tokenize(raw)` deep-equals pi's `parseCommandArgs(raw)`
+ * (`pi/packages/coding-agent/src/core/prompt-templates.ts`) for every input.
+ * The grammar is pinned by the fixture table in `__tests__/parse.test.ts`; pi
+ * itself is not a dependency and its exports map blocks deep imports, so
+ * parity is verified out-of-band rather than in CI.
  */
 
-export interface ParsedCommand {
-	/** The first token after quote processing; `""` for empty input. */
-	verb: string;
-	/** Quote-aware split of the remainder. */
-	args: string[];
-}
-
 /**
- * Split a raw command string into its verb and arguments.
+ * Split a raw command string into whitespace-delimited tokens.
  *
  * Whitespace delimits tokens; `"…"` and `'…'` quoting makes inner whitespace
  * significant; a backslash immediately before the enclosing quote character
@@ -30,13 +20,7 @@ export interface ParsedCommand {
  * quoted — a token starting with `--` is always a flag token, never a
  * positional (`--code="a b"` yields the value `"a` plus a stray `b"`).
  */
-export function parseCommand(raw: string): ParsedCommand {
-	const tokens = tokenize(raw);
-	const verb = tokens[0] ?? "";
-	return { verb, args: tokens.slice(1) };
-}
-
-function tokenize(raw: string): string[] {
+export function tokenize(raw: string): string[] {
 	const tokens: string[] = [];
 	let current = "";
 	// Whether a token has started, so quoted empty strings ("") are kept as tokens

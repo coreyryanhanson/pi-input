@@ -60,7 +60,7 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
    not a pin — and bumps first, ahead of Phases 2–3.)
 7. **Do not edit `pi-input` mid-phase.** If a migration appears to need a new
    spec field, stop and report instead of patching the consumer around it. The
-   one sanctioned checkpoint is after Phase 1 (tbox), per §5.
+   one sanctioned checkpoint is after Phase 1 (tbox), per §6.
 8. **Gates are exact.** Run each phase's gate list in full. A phase is not done
    until its existing tests pass with only §4's changes.
 9. **Changelog every user-visible change**, phrased under the §4 column named
@@ -622,8 +622,8 @@ const profile = defineCommand({
 1. `pi-lean-dimension` bumps to TS `^7.0.2`+ (if not already done as the
    standalone chore) and root gates are green.
 2. `pi-lean-host` installs the local `pi-input` link.
-3. Read the §7.4-equivalent `/api` sketch below (§8.1) — the no-lock-in fixture
-   in `pi-input/__tests__/fixtures.test.ts` is built from this repo's measured
+3. Read the `/api` sketch (§8.1) — the no-lock-in fixture in
+   `pi-input/__tests__/fixtures.test.ts` is built from this repo's measured
    grammars — and §4's host row.
 4. Golden-output snapshot across the `/api` families: bare, each `--help` tier,
    misuse arms, unknown-subcommand echo, `oauth init` with and without flags,

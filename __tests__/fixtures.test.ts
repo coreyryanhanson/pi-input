@@ -15,6 +15,9 @@
  * produces the router's structural errors.
  */
 import {
+	argumentCompletions,
+	type CompletionSlot,
+	type CompletionSuppliers,
 	defineCommand,
 	Group,
 	helpText,
@@ -24,7 +27,9 @@ import {
 	route,
 	usageLine,
 } from "../src/command.ts";
-import { describe, expect, test } from "vitest";
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import { describe, expect, expectTypeOf, test } from "vitest";
+import { expectRow, sweepLiveness, valuesOf } from "./helpers.ts";
 
 type RunRoute = Partial<Extract<Route, { kind: "run" }>>;
 type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
@@ -45,11 +50,10 @@ const oauth = {
 		{
 			id: "home",
 			match: { kind: "bare" },
-			summary: "list token-store domains (guide-independent)",
 		},
 		{
 			id: "init",
-			match: { kind: "words", words: ["init"] },
+			match: { kind: "words", word: "init" },
 			args: "<domain> [flags]",
 			maxPositional: 1,
 			flags: {
@@ -97,7 +101,7 @@ const bootstrap = {
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "oauth",
-			match: { kind: "words", words: ["oauth"] },
+			match: { kind: "words", word: "oauth" },
 			args: "<domain> <spec>",
 			maxPositional: 2,
 		},
@@ -124,38 +128,37 @@ const api = defineCommand({
 		{
 			id: "home",
 			match: { kind: "bare" },
-			summary: "show short status + menu",
 		},
 		{
 			id: "on",
-			match: { kind: "words", words: ["on"] },
+			match: { kind: "words", word: "on" },
 			summary: "enable api-guide + api-fetch",
 		},
 		{
 			id: "off",
-			match: { kind: "words", words: ["off"] },
+			match: { kind: "words", word: "off" },
 			summary: "disable all API tools",
 		},
 		{
 			id: "learn",
-			match: { kind: "words", words: ["learn"] },
+			match: { kind: "words", word: "learn" },
 			summary: "enable all seven tools",
 		},
 		{
 			id: "status",
-			match: { kind: "words", words: ["status"] },
+			match: { kind: "words", word: "status" },
 			summary: "detailed status (guides, helpers)",
 		},
 		{
 			id: "helpers",
-			match: { kind: "words", words: ["helpers"] },
+			match: { kind: "words", word: "helpers" },
 			args: "[domain]",
 			maxPositional: 1,
 			summary: "list local helpers",
 		},
 		{
 			id: "secrets",
-			match: { kind: "words", words: ["secrets"] },
+			match: { kind: "words", word: "secrets" },
 			args: "[domain [name]] [--delete]",
 			maxPositional: 2,
 			flags: { known: ["delete"] },
@@ -163,7 +166,7 @@ const api = defineCommand({
 		},
 		{
 			id: "verify",
-			match: { kind: "words", words: ["verify"] },
+			match: { kind: "words", word: "verify" },
 			args: "<domain> [guide] [--force]",
 			maxPositional: 2,
 			flags: { known: ["force"] },
@@ -171,20 +174,20 @@ const api = defineCommand({
 		},
 		{
 			id: "delete",
-			match: { kind: "words", words: ["delete"] },
+			match: { kind: "words", word: "delete" },
 			args: "<domain> [guide]",
 			maxPositional: 2,
 			summary: "delete a guide directory (human-typed recovery gesture)",
 		},
 		{
 			id: "oauth",
-			match: { kind: "words", words: ["oauth"] },
+			match: { kind: "words", word: "oauth" },
 			sub: oauth,
 			summary: "provision/inspect/revoke OAuth2 tokens",
 		},
 		{
 			id: "bootstrap",
-			match: { kind: "words", words: ["bootstrap"] },
+			match: { kind: "words", word: "bootstrap" },
 			sub: bootstrap,
 			summary: "agent-driven OAuth2 bootstrap (enables learn)",
 		},
@@ -409,7 +412,7 @@ describe("fixture /api: help", () => {
 
 	test("menuLines carries one line per summarized rule", () => {
 		const lines = menuLines(api);
-		expect(lines).toHaveLength(11);
+		expect(lines).toHaveLength(10);
 	});
 
 	test("family and rule blocks", () => {
@@ -458,24 +461,24 @@ const defaults = defineCommand({
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "show",
-			match: { kind: "words", words: ["show"] },
+			match: { kind: "words", word: "show" },
 			summary: "list settings-defaults pins, annotated by scope",
 		},
 		{
 			id: "save",
-			match: { kind: "words", words: ["save"] },
+			match: { kind: "words", word: "save" },
 			flags: { known: ["global"] },
 			summary: "snapshot live on/off state into settings",
 		},
 		{
 			id: "clear",
-			match: { kind: "words", words: ["clear"] },
+			match: { kind: "words", word: "clear" },
 			flags: { known: ["global"] },
 			summary: "remove the toolsetDefaults block from a scope",
 		},
 		{
 			id: "restore",
-			match: { kind: "words", words: ["restore"] },
+			match: { kind: "words", word: "restore" },
 			summary: "apply settings defaults to live state now (lifts focus)",
 		},
 	],
@@ -563,5 +566,577 @@ describe("fixture /tbox defaults: help and reservation", () => {
 			"save",
 			"show",
 		]);
+	});
+});
+
+// A two-character glyph, for the mid-glyph states the one-character `+`
+// glyph of tboxish cannot reach: `x` is a strict prefix of `xx`, and an
+// x-prefixed selector stands beside the completing glyph.
+const glyphish = defineCommand({
+	name: "glyphish",
+	usage: "xx<toolset> | xray",
+	rules: [
+		{
+			id: "xx",
+			match: { kind: "word-prefix", prefix: "xx" },
+			args: "xx<toolset>",
+			maxPositional: 1,
+		},
+		{
+			id: "xray",
+			match: { kind: "words", word: "xray" },
+			summary: "x-ray vision",
+		},
+	],
+});
+
+// ---------------------------------------------------------------------------
+// Argument completions, no suppliers: every candidate is spec vocabulary or
+// the router's own --help; a free-form payload position completes nothing.
+// Each value is the completed line so far — the string pi splices over the
+// whole prefix — asserted as exact strings, null where the popup stays shut.
+// ---------------------------------------------------------------------------
+
+describe("fixture /api: argument completions", () => {
+	const complete = argumentCompletions(api);
+
+	test("contested first positions offer every selector, --help last", async () => {
+		const rows: Array<[string, string[]]> = [
+			[
+				"",
+				[
+					"on ",
+					"off ",
+					"learn ",
+					"status ",
+					"helpers ",
+					"secrets ",
+					"verify ",
+					"delete ",
+					"oauth ",
+					"bootstrap ",
+					"--help ",
+				],
+			],
+			["o", ["on ", "off ", "oauth "]],
+			["boot", ["bootstrap "]],
+			["oauth ", ["oauth init ", "oauth --help "]],
+			["oauth i", ["oauth init "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+		// The fallback arm completes nothing unsupplied; a partial matching
+		// nothing keeps the popup shut.
+		await expectRow(complete, "j", null);
+	});
+
+	test("labels carry the bare candidate word", async () => {
+		const items = await complete("o");
+		expect(items?.map((item) => item.label)).toEqual(["on", "off", "oauth"]);
+		const help = await complete("");
+		expect(help?.at(-1)).toEqual({ value: "--help ", label: "--help" });
+	});
+
+	test("value flags complete to the = with no trailing space", async () => {
+		const bareFlags = [
+			"oauth init --grant=",
+			"oauth init --token-url=",
+			"oauth init --authorize-url=",
+			"oauth init --client-id=",
+			"oauth init --client-secret=",
+			"oauth init --scopes=",
+			"oauth init --token-endpoint-auth-method=",
+			"oauth init --redirect-uri=",
+			"oauth init --authorize-params=",
+			"oauth init --code=",
+			"oauth init --help ",
+		];
+		const withDomain = [
+			"oauth init d --grant=",
+			"oauth init d --token-url=",
+			"oauth init d --authorize-url=",
+			"oauth init d --client-id=",
+			"oauth init d --client-secret=",
+			"oauth init d --scopes=",
+			"oauth init d --token-endpoint-auth-method=",
+			"oauth init d --redirect-uri=",
+			"oauth init d --authorize-params=",
+			"oauth init d --code=",
+			"oauth init d --help ",
+		];
+		const rows: Array<[string, string[]]> = [
+			["oauth init ", bareFlags],
+			["oauth init d ", withDomain],
+			["oauth init d --g", ["oauth init d --grant="]],
+			// A bare `--` partial filters nothing away: every candidate starts
+			// with `--`, value flags included.
+			["oauth init --", bareFlags],
+			[
+				"oauth init d --c",
+				[
+					"oauth init d --client-id=",
+					"oauth init d --client-secret=",
+					"oauth init d --code=",
+				],
+			],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("owned leaves offer their own flags, never an ancestor's", async () => {
+		const rows: Array<[string, string[]]> = [
+			[
+				"oauth d ",
+				[
+					"oauth d --status ",
+					"oauth d --refresh ",
+					"oauth d --revoke ",
+					"oauth d --code=",
+					"oauth d --redirect-uri=",
+					"oauth d --help ",
+				],
+			],
+			["verify d ", ["verify d --force ", "verify d --help "]],
+			// Payload room full: no next word, flags stay offered.
+			["verify d g ", ["verify d g --force ", "verify d g --help "]],
+			// Consumed flags are re-offered: resolution has no duplicate check.
+			[
+				"verify d g --force ",
+				["verify d g --force --force ", "verify d g --force --help "],
+			],
+			["secrets --", ["secrets --delete ", "secrets --help "]],
+			["secrets d --", ["secrets d --delete ", "secrets d --help "]],
+			["on ", ["on --help "]],
+			["bogus ", ["bogus --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("a committed flag token the leaf rejects is a dead prefix", async () => {
+		const rows: Array<[string, string[]]> = [
+			["oauth init d --grant ", ["oauth init d --grant --help "]],
+			["oauth init d --grant= ", ["oauth init d --grant= --help "]],
+			["oauth init d --status ", ["oauth init d --status --help "]],
+			// The bare rule runs the committed flags at the contested position.
+			["--status ", ["--status --help "]],
+			// A bare `--` is a flag token whose name is empty.
+			["secrets -- ", ["secrets -- --help "]],
+			["secrets d -- ", ["secrets d -- --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("dead prefixes offer --help alone; a filtered one shuts the popup", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["verify d g x ", ["verify d g x --help "]],
+			["bogus x ", ["bogus x --help "]],
+			["on j", null],
+			// A committed --help token ends every route.
+			["--help ", null],
+			// Uncommitted, it is an ordinary partial token.
+			["--help", ["--help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("quote boundaries feed the value assembly", async () => {
+		const rows: Array<[string, string[]]> = [
+			['verify "a b" ', ['verify "a b" --force ', 'verify "a b" --help ']],
+			// A just-closed quote takes a separator space, landing on the same
+			// line the whitespace boundary produces.
+			['verify "a b"', ['verify "a b" --force ', 'verify "a b" --help ']],
+			// An unterminated quote is one partial token: the candidate closes
+			// it before the trailing space.
+			['secrets "--d', ['secrets "--delete" ']],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+		const items = await complete('secrets "--d');
+		expect(items?.map((item) => item.label)).toEqual(["--delete"]);
+	});
+});
+
+describe("fixture /tbox defaults: argument completions", () => {
+	const complete = argumentCompletions(defaults);
+
+	test("the no-supplier matrix", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["", ["show ", "save ", "clear ", "restore ", "--help "]],
+			["s", ["show ", "save "]],
+			["save ", ["save --global ", "save --help "]],
+			["save --g", ["save --global "]],
+			["save --global ", ["save --global --global ", "save --global --help "]],
+			["show --global ", ["show --global --help "]],
+			["save x ", ["save x --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+});
+
+describe("argument completions: word-prefix glyph states", () => {
+	const complete = argumentCompletions(glyphish);
+
+	test("at the complete glyph the subject slot owns and completes nothing unsupplied", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["xx", null],
+			// A committed bare glyph is an empty subject: a dead prefix.
+			["xx ", ["xx --help "]],
+			["xray ", ["xray --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Argument completions with suppliers: the caller-owned vocabulary joins the
+// spec's own at free-form payload slots. Each value is the completed line so
+// far; supplier candidates pass through unfiltered — filtering is the
+// vocabulary owner's job — except for a `--` prefix, unreachable as a
+// positional.
+// ---------------------------------------------------------------------------
+
+/** Domains and the guides each carries, for the verify slot's dependency:
+ * the second positional's candidates read the committed first one. */
+const DOMAINS: Record<string, string[]> = {
+	cookies: ["auth", "policies"],
+	secrets: ["tokens"],
+};
+
+describe("fixture /api: argument completions with suppliers", () => {
+	// The map is annotated, not satisfies'd, so a typo'd key is the compile
+	// error the inline-literal guarantee promises.
+	function apiSuppliers(
+		verifySlots: CompletionSlot[],
+		plainSlots: CompletionSlot[],
+	): CompletionSuppliers<typeof api> {
+		return {
+			verify: (partial, slot) => {
+				verifySlots.push(slot);
+				const pool =
+					slot.position === 0
+						? Object.keys(DOMAINS)
+						: (DOMAINS[slot.words[0] ?? ""] ?? []);
+				return pool.filter((guide) => guide.startsWith(partial));
+			},
+			"oauth/plain": (partial, slot) => {
+				plainSlots.push(slot);
+				return ["read", "write"].filter((grant) => grant.startsWith(partial));
+			},
+			// The unknown arm's candidates pass through unfiltered: "on" is
+			// offered by the spec and deduped into its position, "tune" joins
+			// beside the selectors.
+			unknown: () => ["tune", "on"],
+		};
+	}
+
+	// The union the contested-position tests pin: the spec's selectors in
+	// declaration order, the supplier's words beside them, --help last.
+	const contestedUnion = [
+		"on ",
+		"off ",
+		"learn ",
+		"status ",
+		"helpers ",
+		"secrets ",
+		"verify ",
+		"delete ",
+		"oauth ",
+		"bootstrap ",
+		"tune ",
+		"--help ",
+	];
+
+	test("a fallback's position-0 candidates join the contested union", async () => {
+		const complete = argumentCompletions(api, apiSuppliers([], []));
+		const rows: Array<[string, string[]]> = [
+			["", contestedUnion],
+			// Supplier candidates pass through unfiltered — neither "tune" nor
+			// "on" starts with "t", and the popup offers both.
+			["t", ["tune ", "on "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("a `--`-prefixed supplier candidate is dropped — it could never route", async () => {
+		const complete = argumentCompletions(api, {
+			unknown: () => ["--tune", "--help", "tune"],
+		});
+		// "--tune" never reaches the popup: committing it would hand the router
+		// a flag token it rejects. The supplier's "--help" drops the same way;
+		// the walker's own --help closes the list. Same union as above — the
+		// spec's "on" and the supplier's "tune" — with the `--` words gone.
+		await expectRow(complete, "", contestedUnion);
+	});
+
+	test("the slot carries the position, the committed words, and the raw flags", async () => {
+		const verifySlots: CompletionSlot[] = [];
+		const plainSlots: CompletionSlot[] = [];
+		const complete = argumentCompletions(
+			api,
+			apiSuppliers(verifySlots, plainSlots),
+		);
+		await expectRow(complete, "verify ", [
+			"verify cookies ",
+			"verify secrets ",
+			"verify --force ",
+			"verify --help ",
+		]);
+		await expectRow(complete, "verify c", ["verify cookies "]);
+		await expectRow(complete, "verify cookies ", [
+			"verify cookies auth ",
+			"verify cookies policies ",
+			"verify cookies --force ",
+			"verify cookies --help ",
+		]);
+		// An unknown domain leaves the supplier empty; the spec vocabulary
+		// for the position is all that remains.
+		await expectRow(complete, "verify bogus ", [
+			"verify bogus --force ",
+			"verify bogus --help ",
+		]);
+		expect(verifySlots).toEqual([
+			{ position: 0, words: [], flags: [] },
+			{ position: 0, words: [], flags: [] },
+			{ position: 1, words: ["cookies"], flags: [] },
+			{ position: 1, words: ["bogus"], flags: [] },
+		]);
+		// The oauth sub's fallback owns the plain arm: contested at its own
+		// level, then payload beyond word 0 with the flag tokens verbatim.
+		await expectRow(complete, "oauth ", [
+			"oauth init ",
+			"oauth read ",
+			"oauth write ",
+			"oauth --help ",
+		]);
+		await expectRow(complete, "oauth d ", [
+			"oauth d read ",
+			"oauth d write ",
+			"oauth d --status ",
+			"oauth d --refresh ",
+			"oauth d --revoke ",
+			"oauth d --code=",
+			"oauth d --redirect-uri=",
+			"oauth d --help ",
+		]);
+		await expectRow(complete, "oauth d --code=x ", [
+			"oauth d --code=x read ",
+			"oauth d --code=x write ",
+			"oauth d --code=x --status ",
+			"oauth d --code=x --refresh ",
+			"oauth d --code=x --revoke ",
+			"oauth d --code=x --code=",
+			"oauth d --code=x --redirect-uri=",
+			"oauth d --code=x --help ",
+		]);
+		expect(plainSlots).toEqual([
+			{ position: 0, words: [], flags: [] },
+			{ position: 1, words: ["d"], flags: [] },
+			{ position: 1, words: ["d"], flags: ["--code=x"] },
+		]);
+	});
+
+	test("a Promise-returning supplier awaits to its sync twin", async () => {
+		const sync = argumentCompletions(api, apiSuppliers([], []));
+		const asyncApiSuppliers: CompletionSuppliers<typeof api> = {
+			...apiSuppliers([], []),
+			verify: async (partial, slot) => {
+				const pool =
+					slot.position === 0
+						? Object.keys(DOMAINS)
+						: (DOMAINS[slot.words[0] ?? ""] ?? []);
+				return pool.filter((guide) => guide.startsWith(partial));
+			},
+		};
+		const awaited = argumentCompletions(api, asyncApiSuppliers);
+		await expectRow(awaited, "verify cookies ", [
+			"verify cookies auth ",
+			"verify cookies policies ",
+			"verify cookies --force ",
+			"verify cookies --help ",
+		]);
+		expect(await valuesOf(awaited, "verify cookies ")).toEqual(
+			await valuesOf(sync, "verify cookies "),
+		);
+	});
+
+	test("a throwing supplier counts as no candidates; an empty candidate counts as no candidate", async () => {
+		const throwing: CompletionSuppliers<typeof api> = {
+			verify: () => {
+				throw new Error("curation blew up");
+			},
+		};
+		const complete = argumentCompletions(api, throwing);
+		await expectRow(complete, "verify cookies ", [
+			"verify cookies --force ",
+			"verify cookies --help ",
+		]);
+		const empties: CompletionSuppliers<typeof api> = {
+			verify: () => ["", "auth"],
+		};
+		await expectRow(argumentCompletions(api, empties), "verify cookies ", [
+			"verify cookies auth ",
+			"verify cookies --force ",
+			"verify cookies --help ",
+		]);
+	});
+
+	test("an @-shaped committed argument reaches the callback's suppliers", async () => {
+		const complete = argumentCompletions(api, apiSuppliers([], []));
+		// pi's applyCompletion classifies the @-prefixed prefix as a file
+		// attachment and appends its own separator space after item.value,
+		// doubling the helper's trailing space; that append is pi's runtime
+		// behavior, so the helper's own values carry the normal single space.
+		await expectRow(complete, "oauth @d ", [
+			"oauth @d read ",
+			"oauth @d write ",
+			"oauth @d --status ",
+			"oauth @d --refresh ",
+			"oauth @d --revoke ",
+			"oauth @d --code=",
+			"oauth @d --redirect-uri=",
+			"oauth @d --help ",
+		]);
+		// The token under the cursor starting with @ routes to pi's file
+		// completion before the command-argument branch; the helper itself
+		// keeps completing, handing the raw @-prefixed partial to the supplier.
+		await expectRow(complete, "oauth @r", null);
+	});
+
+	test("a dead prefix or a supplier-less path yields no supplier candidates", async () => {
+		const complete = argumentCompletions(api, apiSuppliers([], []));
+		// A committed flag token the bare rule rejects is dead — the supplier
+		// is never consulted.
+		await expectRow(complete, "--status ", ["--status --help "]);
+		// No key for the helpers path: the slot completes nothing, and the
+		// position keeps its spec vocabulary.
+		await expectRow(complete, "helpers ", ["helpers --help "]);
+	});
+});
+
+describe("argumentCompletions: glyphish with a supplier", () => {
+	const complete = argumentCompletions(glyphish, {
+		xx: () => ["brush"],
+	});
+
+	test("mid-glyph the supplier is never consulted; the complete glyph goes live", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["", ["xx", "xray ", "--help "]],
+			// Mid-glyph: the glyph completes beside any other x-prefixed
+			// candidate, and the subject list never appears.
+			["x", ["xx", "xray "]],
+			// At the complete glyph the supplier sees the stripped partial.
+			["xx", ["xxbrush "]],
+			// A space after the bare glyph is an empty subject: dead, supplier
+			// or not.
+			["xx ", ["xx --help "]],
+			// A dead committed flag keeps the glyph slot shut too.
+			["--x x", null],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("a supplier `--` word under the glyph stays addressable", async () => {
+		// The glyph re-adds before the `--` drop: "+--quartz" classifies as a
+		// word, so the subject value survives.
+		const complete = argumentCompletions(glyphish, {
+			xx: () => ["brush", "--quartz"],
+		});
+		await expectRow(complete, "xx", ["xxbrush ", "xx--quartz "]);
+	});
+});
+
+// The liveness property, run beside the matrix: for every whole-word
+// candidate the walker offers at any reachable prefix, route over the
+// completed line answers run, help, or an under-arity arity error — never a
+// dead-prefix outcome — so no popup can offer a line the router can never
+// accept. The sweep walks reachable lines breadth-first from the empty
+// prefix plus the glyph states; the spot-checks keep it from passing
+// vacuously.
+describe("argument completions: liveness property", () => {
+	test("/api, no suppliers: every offered whole-word line routes or awaits a word", async () => {
+		const reachable = await sweepLiveness(api);
+		expect(reachable.has("on")).toBe(true);
+		expect(reachable.has("oauth init")).toBe(true);
+		expect(reachable.has("secrets --delete")).toBe(true);
+	});
+
+	test("/api with suppliers: supplier candidates are live too, quoted ones included", async () => {
+		const suppliers: CompletionSuppliers<typeof api> = {
+			verify: (partial, slot) =>
+				slot.position === 0
+					? ["cookies", "my dom", "secrets"].filter((d) =>
+							d.startsWith(partial),
+						)
+					: (DOMAINS[slot.words[0] ?? ""] ?? []).filter((g) =>
+							g.startsWith(partial),
+						),
+			"oauth/plain": (partial) =>
+				["read", "write"].filter((g) => g.startsWith(partial)),
+			// Passes through unfiltered: "tune" matches nothing yet routes.
+			unknown: () => ["tune"],
+		};
+		const reachable = await sweepLiveness(api, suppliers);
+		expect(reachable.has("verify cookies auth")).toBe(true);
+		// A whitespace candidate commits as its quoted form and routes.
+		expect(reachable.has('verify "my dom"')).toBe(true);
+		// The plain arm's domain slot is free-form, so the supplier's own
+		// words are what commits: both positionals fill from "read"/"write".
+		expect(reachable.has("oauth read")).toBe(true);
+		expect(reachable.has("oauth read write")).toBe(true);
+		expect(reachable.has("tune")).toBe(true);
+	});
+
+	test("/tbox defaults: every offered whole-word line routes or awaits a word", async () => {
+		const reachable = await sweepLiveness(defaults);
+		expect(reachable.has("save --global")).toBe(true);
+		expect(reachable.has("clear --global")).toBe(true);
+	});
+
+	test("glyphish: the seeded glyph states complete into live lines", async () => {
+		const reachable = await sweepLiveness(glyphish, {
+			xx: () => ["brush"],
+		});
+		expect(reachable.has("xray")).toBe(true);
+		expect(reachable.has("xxbrush")).toBe(true);
+	});
+});
+
+describe("argumentCompletions: the pi contract, type-pinned", () => {
+	test("the callback is exactly the promise-returning shape pi splices", () => {
+		const complete = argumentCompletions(api);
+		expectTypeOf(complete).toEqualTypeOf<
+			(prefix: string) => Promise<AutocompleteItem[] | null>
+		>();
+		// Supplied or not, the return type is the same promise-returning one —
+		// a sync return would strand async suppliers.
+		const supplied = argumentCompletions(api, {});
+		expectTypeOf(supplied).toEqualTypeOf<
+			(prefix: string) => Promise<AutocompleteItem[] | null>
+		>();
+		// pi's RegisteredCommand.getArgumentCompletions slot, structurally.
+		const wiring: {
+			getArgumentCompletions?:
+				| ((argumentPrefix: string) => AutocompleteItem[] | null)
+				| ((argumentPrefix: string) => Promise<AutocompleteItem[] | null>);
+		} = { getArgumentCompletions: complete };
+		expect(wiring.getArgumentCompletions).toBeTypeOf("function");
 	});
 });

@@ -1,0 +1,129 @@
+/**
+ * Shared assertion helpers for the completion fixture matrices: every row
+ * asserts the exact `value` strings the callback returns, or null where the
+ * popup stays shut.
+ */
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import {
+	argumentCompletions,
+	route,
+	type Command,
+	type CompletionSuppliers,
+	type Group,
+} from "../src/command.ts";
+import { tokenize } from "../src/parse.ts";
+import { expect } from "vitest";
+
+/** The completed lines one callback call yields; null flattens to []. */
+export async function valuesOf(
+	complete: (prefix: string) => Promise<AutocompleteItem[] | null>,
+	prefix: string,
+): Promise<string[]> {
+	const items = await complete(prefix);
+	return items === null ? [] : items.map((item) => item.value);
+}
+
+/** Asserts one matrix row: exact values, or null. */
+export async function expectRow(
+	complete: (prefix: string) => Promise<AutocompleteItem[] | null>,
+	prefix: string,
+	expected: readonly string[] | null,
+): Promise<void> {
+	if (expected === null) {
+		expect(await complete(prefix), JSON.stringify(prefix)).toBeNull();
+		return;
+	}
+	expect(await valuesOf(complete, prefix), JSON.stringify(prefix)).toEqual([
+		...expected,
+	]);
+}
+
+/** Route's verdict on a completed line, for the liveness sweep: null when the
+ * line is live — it runs, answers help (the router's own vocabulary, accepted
+ * before every check), or answers arity while still short of the payload room
+ * it awaits — and the dead outcome's reason otherwise. An arity error splits
+ * by behavior, not by reading the rule: appending payload words escapes an
+ * under-arity error within two words (subject and enum slot at most), while
+ * an over-arity one stays arity whatever follows — adding a word never
+ * changes which rule runs, since selection is prefix-based. */
+function livenessVerdict(command: Command, line: string): string | null {
+	const outcome = route(command, line);
+	if (outcome.kind === "run" || outcome.kind === "help") return null;
+	if (outcome.reason !== "arity") return outcome.reason;
+	for (const attempt of [`${line} x`, `${line} x x`]) {
+		const more = route(command, attempt);
+		if (!(more.kind === "error" && more.reason === "arity")) return null;
+	}
+	return "over-arity";
+}
+
+/** The word-prefix glyphs of a spec, every typed prefix of each: states a
+ * whole-word walk from the empty prefix cannot reach, because a glyph
+ * candidate never ends in a space — yet a real user types into them. */
+function glyphSeeds(group: Group): string[] {
+	const seeds = new Set<string>();
+	const walk = (level: Group): void => {
+		for (const rule of level.rules) {
+			if (rule.match.kind === "word-prefix") {
+				const glyph = rule.match.prefix;
+				for (let i = 1; i <= glyph.length; i++) seeds.add(glyph.slice(0, i));
+			}
+			if (rule.sub) walk(rule.sub);
+		}
+	};
+	walk(group);
+	return [...seeds];
+}
+
+/** The liveness sweep: from the empty prefix and every glyph state, walk the
+ * whole-word candidates the walker offers, asserting for each that route
+ * over the completed line is live — run, help, or under-arity arity — never
+ * a dead-prefix outcome, so no popup can offer a line the router can never
+ * accept. Candidates ending mid-token (the glyph, `--name=`) commit nothing
+ * and stay out of the walk. Mid-word states beyond the glyphs add no lines:
+ * spec vocabulary filters monotonically by `startsWith`, and the suppliers
+ * handed in filter the same way. Returns the visited lines so the caller can
+ * assert the sweep reached deep enough to be meaningful. */
+export async function sweepLiveness<C extends Command>(
+	command: C,
+	suppliers?: CompletionSuppliers<C>,
+): Promise<ReadonlySet<string>> {
+	const complete = argumentCompletions(command, suppliers);
+	const failures: string[] = [];
+	const visited = new Set<string>(["", ...glyphSeeds(command)]);
+	const queue = [...visited];
+	while (queue.length > 0) {
+		const prefix = queue.shift() as string;
+		const items = await complete(prefix);
+		if (items === null) continue;
+		for (const item of items) {
+			if (!item.value.endsWith(" ")) continue;
+			const line = item.value.slice(0, -1);
+			const dead = livenessVerdict(command, line);
+			if (dead !== null) {
+				failures.push(
+					`${JSON.stringify(prefix)} offers ${JSON.stringify(item.value)}: route answers ${dead}`,
+				);
+				continue;
+			}
+			if (!visited.has(line)) {
+				// Flags re-offer forever — resolution has no duplicate check —
+				// so a line repeating a flag token is where the walk stops
+				// exploring: the multiplicity is matrix-pinned, and the verdict
+				// above already covered this line. Everything else terminates:
+				// word positions are arity-bounded, and a committed --help ends
+				// every route.
+				const flagTokens = tokenize(line).filter((t) => t.startsWith("--"));
+				if (new Set(flagTokens).size === flagTokens.length) {
+					visited.add(line);
+					// The next prefix is the completed value — trailing space
+					// included, as pi leaves it in the editor; the stripped line
+					// is only the route oracle's input.
+					queue.push(item.value);
+				}
+			}
+		}
+	}
+	expect(failures, failures.join("\n")).toEqual([]);
+	return visited;
+}

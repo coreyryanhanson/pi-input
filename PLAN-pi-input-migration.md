@@ -1,29 +1,16 @@
 # pi-input — consumer migration plan (Phases 1–5)
 
 > Self-contained execution plan for the four consumer migrations and the `0.1.0`
-> publish. It renumbers the master plan's Phases 3–6 plus publish as Phases 1–5
-> and carries everything needed to run them; once these phases land,
-> [PLAN-pi-input.md](PLAN-pi-input.md) can be retired.
->
-> The engine work is done and committed (see §1). This plan starts where it
-> stopped.
+> publish; it carries everything needed to run them.
 
 ## 1. Current state
 
-`pi-input` (`/root/pi-input`) is complete for `0.1.0`:
-
-- `src/parse.ts` — the quote-aware tokenizer (`tokenize`), with conformance
-  fixtures ported from pi's own table and parity verified out-of-band against
-  pi's parser.
-- `src/command.ts` — `defineCommand`, `route`, the four match kinds, `then` enum
-  slots, per-rule flag resolution, the renderers (`helpText`, `usageLine`,
-  `menuLines`, `pointer`, `describe`), `reservedLiterals`, and path-typed
-  handler dispatch.
-- Exports only `./command`; no root barrel, no `./parse` entry.
-- Executable spec fixtures exist for `/api` and `/tbox defaults` in
-  `__tests__/fixtures.test.ts` — written from consumer source, they are the
-  working reference for the host and tbox specs in Phases 1–2.
-- Gates green: `npm test` (123 tests), `npx tsc --noEmit`, lint, format.
+`pi-input` (`/root/pi-input`) is complete for `0.1.0` and exports only
+`./command` (no root barrel, no `./parse` entry); its gates are green
+(`npm test`, `npx tsc --noEmit`, lint, format). Executable spec fixtures for
+`/api` and `/tbox defaults` live in `__tests__/fixtures.test.ts` — written from
+consumer source, they are the working reference for the host and tbox specs in
+Phases 1–2.
 
 Consumers do **not** consume a published version during these phases: each
 installs `pi-input` via a local file link to `/root/pi-input` (the
@@ -67,11 +54,20 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
    for the repo (`Added` / `Changed` / `Fixed`).
 10. **No dependency between `pi-input` and `pi-tool-masking`** in either
     direction, and no new runtime dependencies anywhere: `pi-input` is stdlib
-    plus pi peers only, consumers add nothing for this migration.
+    plus pi peers only, consumers add nothing for this migration — one
+    exception, the type-only `@earendil-works/pi-tui` peer that completions
+    wiring requires.
 11. **Scope guards.** `./ui` (pickers, `0.2.0`) stays out of scope: no `0.1.0`
     handler may depend on it, and consumers keep their local pickers. No
     upstream requests: pi's primitives are the floor, extended locally, never
     waited on. README tables stay manually synced (no generator).
+12. **Completions ride every migration phase.** Each consumer wires
+    `argumentCompletions` with real suppliers in its own phase, and gates the
+    wiring with a consumer-side test asserting exact `value`/`label` lists for
+    three prefixes per family — a bare position, a descended one, one
+    flag-bearing. That test is the acceptance oracle for the wiring: the helper
+    is pure, so the test needs no TUI, while rule 1's output-diff snapshot
+    cannot see a TUI popup and would pass broken wiring unnoticed.
 
 ## 3. The contracts
 
@@ -122,7 +118,7 @@ host, tbox and gnubrain payloads ride the same change.
 
 ```ts
 type Match =
-	| { kind: "words"; words: string[] } // these words, then up to maxPositional more
+	| { kind: "words"; word: string } // this selector word, then up to maxPositional more (a sub is the multi-word mechanism)
 	| { kind: "word-prefix"; prefix: string } // next word begins with prefix, e.g. "+"
 	| { kind: "fallback" } // anything left at this level (after ≥1 word); with no fallback declared, unmatched words are an error
 	| { kind: "bare" }; // zero words remain at this level
@@ -266,7 +262,7 @@ missing-value error say `use --code=<value>` instead of a bare refusal.
   never falls through to a later `fallback`; order is load-bearing for
   `fallback` rules (e.g. `/web profile <name>` runs last and only when no words
   rule matched).
-- `match: "words"` is the only verb matcher: the leading words must match
+- `match: "words"` is the only verb matcher: the selector word must match
   exactly, and up to `maxPositional` further words become the payload in `args`.
   `maxPositional: 0` (the default) makes the rule a closed verb.
 - `match: "word-prefix"` matches when the next word starts with `prefix`, e.g.
@@ -285,7 +281,7 @@ missing-value error say `use --code=<value>` instead of a bare refusal.
   `rules` and `notes`, with no `name`: paths, help prefixes and handler lookups
   all derive from the carrying rule's `id`, so there is nothing to keep in sync.
   `defineCommand` asserts, at every level, that sibling rule ids are unique and
-  `words` matches are non-empty.
+  `words` selectors are non-empty.
 - `match: "bare"` matches only when no words remain at this level, so it cannot
   shadow, or be shadowed by, any word matcher regardless of position. It carries
   the home behavior: live status + menu at the top level, or a sub's bare alias.
@@ -425,13 +421,13 @@ survived all consumer migrations, not by a mechanical rule.
 
 ## 5. Phase map
 
-| Phase | Repo                            | Location                                     | Deliverable                                                                                      |
-| ----- | ------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 1     | tbox (reference implementation) | `/root/masking` (`pi-tbox`)                  | one spec + handlers replace the help constants and switches; `src/reserved.ts` deleted           |
-| 2     | host                            | `/root/pi-lean-dimension` (`pi-lean-host`)   | `/api` spec; `oauth` value flags → `=` form everywhere; `bootstrap` as a sub                     |
-| 3     | portal                          | `/root/pi-lean-dimension` (`pi-lean-portal`) | `/web` spec with `cookies`/`profile` subs; `--confirm` as a flag; reserved names + profile regex |
-| 4     | gnubrain                        | `/root/kb/gnubrain`                          | `/kb` spec; `dispatchKbCommand` takes tokens; `severity` → `level`                               |
-| 5     | publish                         | `pi-input` + all consumers                   | publish `0.1.0`; consumers swap links for the exact-pinned version                               |
+| Phase | Repo                            | Location                                     | Deliverable                                                                                                                    |
+| ----- | ------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 1     | tbox (reference implementation) | `/root/masking` (`pi-tbox`)                  | one spec + handlers replace the help constants and switches; `src/reserved.ts` deleted; completions wiring (rule 12)           |
+| 2     | host                            | `/root/pi-lean-dimension` (`pi-lean-host`)   | `/api` spec; `oauth` value flags → `=` form everywhere; `bootstrap` as a sub; completions wiring (rule 12)                     |
+| 3     | portal                          | `/root/pi-lean-dimension` (`pi-lean-portal`) | `/web` spec with `cookies`/`profile` subs; `--confirm` as a flag; reserved names + profile regex; completions wiring (rule 12) |
+| 4     | gnubrain                        | `/root/kb/gnubrain`                          | `/kb` spec; `dispatchKbCommand` takes tokens; `severity` → `level`; completions wiring (rule 12)                               |
+| 5     | publish                         | `pi-input` + all consumers                   | publish `0.1.0`; consumers swap links for the exact-pinned version                                                             |
 
 Host and portal ship in one `pi-lean-dimension` release (lockstep, §4): the code
 lands host-first in Phase 2 and portal in Phase 3, but nothing is released until
@@ -470,12 +466,15 @@ discovered on one repo, not three.
 4. `src/defaults.ts`'s `DEFAULTS_HELP` becomes a sub-spec whose `bare` rule
    delegates to `show`; the pure `handleDefaults` core switches its input from a
    raw string to structured tokens, staying testable without a text seam.
+5. Wire `argumentCompletions` with real suppliers for every free-form slot the
+   spec declares (rule 12) — tbox's families carry the `word-prefix` subject
+   slot, so its three-prefix rows include the glyph timing.
 
 ### Acceptance and gates
 
 - Diff the migrated output against the snapshot: must equal §4's tbox row and
   nothing else.
-- `npm test`, `npm run typecheck`.
+- `npm test`, `npm run typecheck`, including the rule-12 completions test.
 
 ### Checkpoint (mandatory, blocks Phases 2–4)
 
@@ -501,25 +500,25 @@ const web = defineCommand({
 		"on | off | learn | profile | cookies | install [chromium|firefox] | status",
 	rules: [
 		{ id: "home", match: { kind: "bare" } }, // bare /web: live status + menu
-		{ id: "on", match: { kind: "words", words: ["on"] } },
-		{ id: "off", match: { kind: "words", words: ["off"] } },
-		{ id: "learn", match: { kind: "words", words: ["learn"] } },
-		{ id: "status", match: { kind: "words", words: ["status"] } },
+		{ id: "on", match: { kind: "words", word: "on" } },
+		{ id: "off", match: { kind: "words", word: "off" } },
+		{ id: "learn", match: { kind: "words", word: "learn" } },
+		{ id: "status", match: { kind: "words", word: "status" } },
 		{
 			id: "install",
-			match: { kind: "words", words: ["install"] },
+			match: { kind: "words", word: "install" },
 			args: "[chromium|firefox]",
 			maxPositional: 1,
 			then: { enum: ["chromium", "firefox"], optional: true }
 		},
 		{
 			id: "profile",
-			match: { kind: "words", words: ["profile"] },
+			match: { kind: "words", word: "profile" },
 			sub: profile
 		},
 		{
 			id: "cookies",
-			match: { kind: "words", words: ["cookies"] },
+			match: { kind: "words", word: "cookies" },
 			sub: cookies
 		},
 		{
@@ -543,34 +542,34 @@ const cookies = {
 		"list | clear [--confirm] | import [file] | export [file] | remove <name> [--confirm] | forget <domain> [--confirm]",
 	rules: [
 		{ id: "home", match: { kind: "bare" } }, // bare /web cookies lists
-		{ id: "list", match: { kind: "words", words: ["list"] } },
+		{ id: "list", match: { kind: "words", word: "list" } },
 		{
 			id: "clear",
-			match: { kind: "words", words: ["clear"] },
+			match: { kind: "words", word: "clear" },
 			flags: { known: ["confirm"] }
 		},
 		{
 			id: "import",
-			match: { kind: "words", words: ["import"] },
+			match: { kind: "words", word: "import" },
 			args: "[file]",
 			maxPositional: 1
 		},
 		{
 			id: "export",
-			match: { kind: "words", words: ["export"] },
+			match: { kind: "words", word: "export" },
 			args: "[file]",
 			maxPositional: 1
 		},
 		{
 			id: "remove",
-			match: { kind: "words", words: ["remove"] },
+			match: { kind: "words", word: "remove" },
 			args: "<name>",
 			maxPositional: 1,
 			flags: { known: ["confirm"] }
 		},
 		{
 			id: "forget",
-			match: { kind: "words", words: ["forget"] },
+			match: { kind: "words", word: "forget" },
 			args: "<domain>",
 			maxPositional: 1,
 			flags: { known: ["confirm"] }
@@ -591,35 +590,35 @@ const profile = {
 		"list | create <name> | <name> | none | session | clear <name> | clear-all [--confirm] | delete <name> | prune [--confirm]",
 	rules: [
 		{ id: "home", match: { kind: "bare" } }, // bare /web profile lists
-		{ id: "list", match: { kind: "words", words: ["list"] } },
+		{ id: "list", match: { kind: "words", word: "list" } },
 		{
 			id: "create",
-			match: { kind: "words", words: ["create"] },
+			match: { kind: "words", word: "create" },
 			args: "<name>",
 			maxPositional: 1
 		},
-		{ id: "none", match: { kind: "words", words: ["none"] } },
-		{ id: "session", match: { kind: "words", words: ["session"] } },
+		{ id: "none", match: { kind: "words", word: "none" } },
+		{ id: "session", match: { kind: "words", word: "session" } },
 		{
 			id: "clear",
-			match: { kind: "words", words: ["clear"] },
+			match: { kind: "words", word: "clear" },
 			args: "<name>",
 			maxPositional: 1
 		},
 		{
 			id: "clear-all",
-			match: { kind: "words", words: ["clear-all"] },
+			match: { kind: "words", word: "clear-all" },
 			flags: { known: ["confirm"] }
 		},
 		{
 			id: "delete",
-			match: { kind: "words", words: ["delete"] },
+			match: { kind: "words", word: "delete" },
 			args: "<name>",
 			maxPositional: 1
 		},
 		{
 			id: "prune",
-			match: { kind: "words", words: ["prune"] },
+			match: { kind: "words", word: "prune" },
 			flags: { known: ["confirm"] }
 		},
 		{
@@ -670,12 +669,14 @@ const profile = {
    replacing the switch's default arm (status + menu + unknown line;
    `maxPositional: 1` so `/api on junk` and words beyond an echoed unknown
    subcommand become arity errors, §4).
+6. Wire `argumentCompletions` with real suppliers for every free-form slot the
+   spec declares (rule 12).
 
 ### Gates
 
 - `npm test` in `pi-lean-host`, including: the removed bare-`help` alias test
   replaced by the domain-`help` behavior; the unknown-subcommand status + menu
-  preserved via the `fallback` rule.
+  preserved via the `fallback` rule; the rule-12 completions test.
 - Repo-root `npm run typecheck`, `npm run lint`, `npm run fmt:check`.
 - Grep gate, excluding test files, returns nothing:
   `grep -rn -e '--code <' -e '--grant ' -e '--redirect-uri <' packages/pi-lean-host`
@@ -740,13 +741,16 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
    leading-hyphen default errors at load.
 7. Update the `browser-cookies.ts` "no quoting needed" comment (it flips) and
    the README tables.
+8. Wire `argumentCompletions` with real suppliers for every free-form slot the
+   spec declares (rule 12).
 
 ### Gates
 
 - `npm test` in `pi-lean-portal`, covering: quoted path import/export;
   `export --help` writes nothing; `remove --confirm <name>`; `profile --help`
   does not switch profiles; bare `/web cookies` lists; unknown `/web bogus`
-  still renders status + menu + echo; leading-hyphen profile names rejected.
+  still renders status + menu + echo; leading-hyphen profile names rejected; the
+  rule-12 completions test.
 - Repo-root `npm run typecheck`, `npm run lint`, `npm run fmt:check`.
 - Changelog under `Added` + `Changed`.
 - Manual TUI smoke.
@@ -777,15 +781,20 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
    rename breaks the exported function's inferred return type; it rides the same
    input-type break in one PR, with its five `severity` test assertions updated
    alongside.
+5. Wire `argumentCompletions` with real suppliers for every free-form slot the
+   spec declares (rule 12).
 
 ### Gates
 
-- `npm test`, `npm run typecheck`, `npm run lint`.
+- `npm test`, `npm run typecheck`, `npm run lint`, including the rule-12
+  completions test.
 - Changelog under `Added` + `Changed`.
 
 ## 11. Phase 5 — publish `0.1.0`
 
-1. Confirm all four migrations landed with their gates green.
+1. Confirm all four migrations landed with their gates green — the rule-12
+   wiring tests included, so the supplier shape was exercised live before it
+   froze.
 2. Publish `pi-input@0.1.0` (only now: every consumer migration must have
    survived first). Confirm `npm view pi-input` still returns 404 before
    publishing.
@@ -797,13 +806,13 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
 
 ## 12. Gate summary
 
-| Phase      | Gates                                                                             |
-| ---------- | --------------------------------------------------------------------------------- |
-| 1 tbox     | `npm test`, `npm run typecheck`; snapshot diff = §4 tbox row; **checkpoint**      |
-| 2 host     | `npm test` (package); root `typecheck`, `lint`, `fmt:check`; grep gate; changelog |
-| 3 portal   | `npm test` (package); root `typecheck`, `lint`, `fmt:check`; changelog; TUI smoke |
-| 4 gnubrain | `npm test`, `npm run typecheck`, `npm run lint`; changelog                        |
-| 5 publish  | every consumer's full gate set re-run after the pin swap                          |
+| Phase      | Gates                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------- |
+| 1 tbox     | `npm test`, `npm run typecheck`; snapshot diff = §4 tbox row; completions test (rule 12); **checkpoint**      |
+| 2 host     | `npm test` (package); root `typecheck`, `lint`, `fmt:check`; grep gate; changelog; completions test (rule 12) |
+| 3 portal   | `npm test` (package); root `typecheck`, `lint`, `fmt:check`; changelog; TUI smoke; completions test (rule 12) |
+| 4 gnubrain | `npm test`, `npm run typecheck`, `npm run lint`; changelog; completions test (rule 12)                        |
+| 5 publish  | every consumer's full gate set re-run after the pin swap                                                      |
 
 ## 13. Spec sketches — tbox and gnubrain
 
@@ -824,14 +833,13 @@ misuse-wording change); `focus` is a `sub`
 then a one-word `fallback` for the target, so both verbs are derivable literals;
 its `<+toolset>` payloads, and `solo`'s, keep payload-position `+` handling —
 handler-owned data, unchanged by the migration); `group` is
-`{ kind: "words", words: ["group"] }` with `subject: true`, `maxPositional: 2`
-and `then: { enum: ["edit", "remove"], optional: true }`
-(`<name> [edit|remove]`); the `<group> on|off` toggle is a `fallback` rule with
-`subject: true`, `maxPositional: 2` and the same optional `on|off` enum (bare
-`<group>` describes). The `defaults` sub declares a `bare` rule delegating to
-`show` (bare `/tbox defaults` runs show today, `defaults.ts:254`); bare `/tbox`
-keeps the help default (today's `formatBareHelp()`), so no top-level `bare`
-rule.
+`{ kind: "words", word: "group" }` with `subject: true`, `maxPositional: 2` and
+`then: { enum: ["edit", "remove"], optional: true }` (`<name> [edit|remove]`);
+the `<group> on|off` toggle is a `fallback` rule with `subject: true`,
+`maxPositional: 2` and the same optional `on|off` enum (bare `<group>`
+describes). The `defaults` sub declares a `bare` rule delegating to `show` (bare
+`/tbox defaults` runs show today, `defaults.ts:254`); bare `/tbox` keeps the
+help default (today's `formatBareHelp()`), so no top-level `bare` rule.
 
 ### 13.2 `/kb`
 

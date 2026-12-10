@@ -1,5 +1,6 @@
 // oxlint-disable no-thenable -- `then` is the spec's closed-verb-slot field, not a promise
 import {
+	argumentCompletions,
 	defineCommand,
 	describe as describeCommand,
 	Handlers,
@@ -8,9 +9,11 @@ import {
 	pointer,
 	reservedLiterals,
 	route,
+	type Rule,
 	usageLine,
 } from "../src/command.ts";
 import { describe, expect, test } from "vitest";
+import { expectRow, sweepLiveness } from "./helpers.ts";
 
 // Main engine fixture: /web with two verb families.
 const cookies = {
@@ -20,32 +23,32 @@ const cookies = {
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "list",
-			match: { kind: "words", words: ["list"] },
+			match: { kind: "words", word: "list" },
 			summary: "list stored cookies",
 		},
 		{
 			id: "clear",
-			match: { kind: "words", words: ["clear"] },
+			match: { kind: "words", word: "clear" },
 			flags: { known: ["confirm"] },
 			summary: "clear stored cookies",
 		},
 		{
 			id: "import",
-			match: { kind: "words", words: ["import"] },
+			match: { kind: "words", word: "import" },
 			args: "[file]",
 			maxPositional: 1,
 			summary: "import cookies",
 		},
 		{
 			id: "export",
-			match: { kind: "words", words: ["export"] },
+			match: { kind: "words", word: "export" },
 			args: "[file]",
 			maxPositional: 1,
 			summary: "export cookies",
 		},
 		{
 			id: "remove",
-			match: { kind: "words", words: ["remove"] },
+			match: { kind: "words", word: "remove" },
 			args: "<name>",
 			maxPositional: 1,
 			flags: { known: ["confirm"] },
@@ -53,7 +56,7 @@ const cookies = {
 		},
 		{
 			id: "forget",
-			match: { kind: "words", words: ["forget"] },
+			match: { kind: "words", word: "forget" },
 			args: "<domain>",
 			maxPositional: 1,
 			flags: { known: ["confirm"] },
@@ -69,49 +72,49 @@ const profile = {
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "list",
-			match: { kind: "words", words: ["list"] },
+			match: { kind: "words", word: "list" },
 			summary: "list profiles",
 		},
 		{
 			id: "create",
-			match: { kind: "words", words: ["create"] },
+			match: { kind: "words", word: "create" },
 			args: "<name>",
 			maxPositional: 1,
 			summary: "create a profile",
 		},
 		{
 			id: "none",
-			match: { kind: "words", words: ["none"] },
+			match: { kind: "words", word: "none" },
 			summary: "use no profile",
 		},
 		{
 			id: "session",
-			match: { kind: "words", words: ["session"] },
+			match: { kind: "words", word: "session" },
 			summary: "use the session profile",
 		},
 		{
 			id: "clear",
-			match: { kind: "words", words: ["clear"] },
+			match: { kind: "words", word: "clear" },
 			args: "<name>",
 			maxPositional: 1,
 			summary: "clear a profile",
 		},
 		{
 			id: "clear-all",
-			match: { kind: "words", words: ["clear-all"] },
+			match: { kind: "words", word: "clear-all" },
 			flags: { known: ["confirm"] },
 			summary: "clear all profiles",
 		},
 		{
 			id: "delete",
-			match: { kind: "words", words: ["delete"] },
+			match: { kind: "words", word: "delete" },
 			args: "<name>",
 			maxPositional: 1,
 			summary: "delete a profile",
 		},
 		{
 			id: "prune",
-			match: { kind: "words", words: ["prune"] },
+			match: { kind: "words", word: "prune" },
 			flags: { known: ["confirm"] },
 			summary: "prune profiles",
 		},
@@ -132,25 +135,25 @@ const web = defineCommand({
 	notes: ["Focus mode: /web on|off are refused while focus holds the line."],
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
-		{ id: "on", match: { kind: "words", words: ["on"] }, summary: "turn on" },
+		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
 		{
 			id: "off",
-			match: { kind: "words", words: ["off"] },
+			match: { kind: "words", word: "off" },
 			summary: "turn off",
 		},
 		{
 			id: "learn",
-			match: { kind: "words", words: ["learn"] },
+			match: { kind: "words", word: "learn" },
 			summary: "learn mode",
 		},
 		{
 			id: "status",
-			match: { kind: "words", words: ["status"] },
+			match: { kind: "words", word: "status" },
 			summary: "detailed status",
 		},
 		{
 			id: "install",
-			match: { kind: "words", words: ["install"] },
+			match: { kind: "words", word: "install" },
 			args: "[chromium|firefox]",
 			maxPositional: 1,
 			then: { enum: ["chromium", "firefox"], optional: true },
@@ -158,13 +161,13 @@ const web = defineCommand({
 		},
 		{
 			id: "profile",
-			match: { kind: "words", words: ["profile"] },
+			match: { kind: "words", word: "profile" },
 			sub: profile,
 			summary: "manage browser profiles",
 		},
 		{
 			id: "cookies",
-			match: { kind: "words", words: ["cookies"] },
+			match: { kind: "words", word: "cookies" },
 			sub: cookies,
 			summary: "manage stored cookies",
 		},
@@ -180,7 +183,7 @@ const tboxish = defineCommand({
 	rules: [
 		{
 			id: "list",
-			match: { kind: "words", words: ["list"] },
+			match: { kind: "words", word: "list" },
 			args: "[--flat]",
 			flags: { known: ["flat", "active", "inactive"] },
 			summary: "list tools",
@@ -195,7 +198,7 @@ const tboxish = defineCommand({
 		},
 		{
 			id: "group",
-			match: { kind: "words", words: ["group"] },
+			match: { kind: "words", word: "group" },
 			args: "<name> [edit|remove]",
 			subject: true,
 			maxPositional: 2,
@@ -221,7 +224,7 @@ const kbish = defineCommand({
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "all",
-			match: { kind: "words", words: ["all"] },
+			match: { kind: "words", word: "all" },
 			args: "on|off",
 			maxPositional: 1,
 			then: { enum: ["on", "off"] },
@@ -244,10 +247,10 @@ const bareless = defineCommand({
 	name: "bareless",
 	usage: "on | off",
 	rules: [
-		{ id: "on", match: { kind: "words", words: ["on"] }, summary: "turn on" },
+		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
 		{
 			id: "off",
-			match: { kind: "words", words: ["off"] },
+			match: { kind: "words", word: "off" },
 			summary: "turn off",
 		},
 	],
@@ -260,7 +263,7 @@ const valish = defineCommand({
 	rules: [
 		{
 			id: "grab",
-			match: { kind: "words", words: ["grab"] },
+			match: { kind: "words", word: "grab" },
 			args: "<a> [b]",
 			maxPositional: 2,
 			flags: { known: ["confirm"], values: ["code"] },
@@ -605,6 +608,51 @@ describe("route: enum slots (then)", () => {
 	});
 });
 
+// A trailing then slot with payload room: the slot word is the last payload
+// word wherever the line ends, so a wrong word before the room is full is
+// repairable — the router refuses the stopped line, the completer stays live.
+const tailish = defineCommand({
+	name: "tailish",
+	usage: "set <key> [on|off]",
+	rules: [
+		{
+			id: "set",
+			match: { kind: "words", word: "set" },
+			args: "<key> [on|off]",
+			maxPositional: 2,
+			then: { enum: ["on", "off"] },
+		},
+	],
+});
+
+describe("route: a trailing then slot moves as words commit", () => {
+	test("a wrong word with payload room left is refused as enum", () => {
+		const r = route(tailish, "set junk");
+		expect(r.kind).toBe("error");
+		if (r.kind !== "error") return;
+		expect(r.reason).toBe("enum");
+		expect(r.message).toBe(
+			'Expected /tailish set <key> [on|off]; got "junk". See: /tailish set --help.',
+		);
+	});
+
+	test("the line runs once the trailing slot word lands", () => {
+		const r = route(tailish, "set junk on");
+		expect(r.kind).toBe("run");
+		if (r.kind !== "run") return;
+		expect(r.args).toEqual(["junk", "on"]);
+	});
+
+	test("the completer stays live after the repairable wrong word", async () => {
+		const complete = argumentCompletions(tailish);
+		await expectRow(complete, "set junk ", [
+			"set junk on ",
+			"set junk off ",
+			"set junk --help ",
+		]);
+	});
+});
+
 describe("route: value flags and the = grammar", () => {
 	test("a value flag maps to its value without the =", () => {
 		const r = route(valish, "grab --code=abc");
@@ -763,7 +811,7 @@ describe("help renderers", () => {
 			rules: [
 				{
 					id: "verify",
-					match: { kind: "words", words: ["verify"] },
+					match: { kind: "words", word: "verify" },
 					args: "<domain> [guide]",
 					maxPositional: 2,
 					flags: { known: ["force"] },
@@ -910,137 +958,156 @@ describe("reservedLiterals", () => {
 	});
 });
 
+/** Declares a spec named "bad" carrying these rules and asserts the
+ * declaration throws with the given message fragment. */
+function badSpec(rules: Rule[], pattern: RegExp): void {
+	expect(() => defineCommand({ name: "bad", usage: "x", rules })).toThrow(
+		pattern,
+	);
+}
+
 describe("defineCommand spec validation", () => {
 	test("a duplicate sibling rule id throws (two rules with one id collapse onto one handler)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{ id: "dup", match: { kind: "words", words: ["a"] } },
-					{ id: "dup", match: { kind: "words", words: ["b"] } },
-				],
-			}),
-		).toThrow(/duplicated/);
+		badSpec(
+			[
+				{ id: "dup", match: { kind: "words", word: "a" } },
+				{ id: "dup", match: { kind: "words", word: "b" } },
+			],
+			/duplicated/,
+		);
+	});
+
+	test("a duplicate selector word throws (routing stops at the first match, so the second handler would be unreachable)", () => {
+		badSpec(
+			[
+				{ id: "first", match: { kind: "words", word: "go" } },
+				{ id: "second", match: { kind: "words", word: "go" } },
+			],
+			/already declares/,
+		);
+	});
+
+	test("a selector word starting with a sibling prefix throws (the prefix rule owns every token beginning with the prefix, so the selector is unaddressable)", () => {
+		badSpec(
+			[
+				{
+					id: "glyph",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<subject>",
+					maxPositional: 1,
+				},
+				{ id: "plus", match: { kind: "words", word: "+custom" } },
+			],
+			/unaddressable/,
+		);
+		// Declaration order does not rescue it: the words rule first loses the
+		// popup to the prefix slot, the prefix rule first loses the router.
+		badSpec(
+			[
+				{ id: "plus", match: { kind: "words", word: "+custom" } },
+				{
+					id: "glyph",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<subject>",
+					maxPositional: 1,
+				},
+			],
+			/unaddressable/,
+		);
 	});
 
 	test("a duplicate id inside a sub throws", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "sub",
-						match: { kind: "words", words: ["sub"] },
-						sub: {
-							usage: "x",
-							rules: [
-								{ id: "dup", match: { kind: "fallback" } },
-								{ id: "dup", match: { kind: "fallback" } },
-							],
-						},
+		badSpec(
+			[
+				{
+					id: "sub",
+					match: { kind: "words", word: "sub" },
+					sub: {
+						usage: "x",
+						rules: [
+							{ id: "dup", match: { kind: "fallback" } },
+							{ id: "dup", match: { kind: "fallback" } },
+						],
 					},
-				],
-			}),
-		).toThrow(/duplicated/);
+				},
+			],
+			/duplicated/,
+		);
 	});
 
-	test("an always-matching rule throws (empty words, or an empty prefix)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "empty", match: { kind: "words", words: [] } }],
-			}),
-		).toThrow(/empty words/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "empty", match: { kind: "word-prefix", prefix: "" } }],
-			}),
-		).toThrow(/empty prefix/);
+	test("an always-matching rule throws (an empty selector word, or an empty prefix)", () => {
+		badSpec(
+			[{ id: "empty", match: { kind: "words", word: "" } }],
+			/empty selector word/,
+		);
+		badSpec(
+			[{ id: "empty", match: { kind: "word-prefix", prefix: "" } }],
+			/empty prefix/,
+		);
+	});
+
+	test("a `--`-prefixed selector throws (the token is flag or help territory before selectors match)", () => {
+		badSpec(
+			[{ id: "flaggy", match: { kind: "words", word: "--mode" } }],
+			/could never match/,
+		);
+		badSpec(
+			[{ id: "flaggy", match: { kind: "word-prefix", prefix: "--" } }],
+			/could never match/,
+		);
 	});
 
 	test("a rule id must be non-empty and free of / and whitespace (paths and handler keys derive from ids)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "", match: { kind: "words", words: ["a"] } }],
-			}),
-		).toThrow(/must be non-empty/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "a/b", match: { kind: "words", words: ["a"] } }],
-			}),
-		).toThrow(/free of/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "a b", match: { kind: "words", words: ["a"] } }],
-			}),
-		).toThrow(/free of/);
+		badSpec(
+			[{ id: "", match: { kind: "words", word: "a" } }],
+			/must be non-empty/,
+		);
+		badSpec([{ id: "a/b", match: { kind: "words", word: "a" } }], /free of/);
+		badSpec([{ id: "a b", match: { kind: "words", word: "a" } }], /free of/);
 	});
 
 	test("sub on a non-words match throws (only a words match recurses, so the nested handlers would be unreachable)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "fb",
-						match: { kind: "fallback" },
-						sub: { usage: "y", rules: [] },
-					},
-				],
-			}),
-		).toThrow(/unreachable/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "pre",
-						match: { kind: "word-prefix", prefix: "+" },
-						maxPositional: 1,
-						sub: { usage: "y", rules: [] },
-					},
-				],
-			}),
-		).toThrow(/unreachable/);
+		badSpec(
+			[
+				{
+					id: "fb",
+					match: { kind: "fallback" },
+					sub: { usage: "y", rules: [] },
+				},
+			],
+			/unreachable/,
+		);
+		badSpec(
+			[
+				{
+					id: "pre",
+					match: { kind: "word-prefix", prefix: "+" },
+					maxPositional: 1,
+					sub: { usage: "y", rules: [] },
+				},
+			],
+			/unreachable/,
+		);
 	});
 
 	test("a second fallback throws (the first owns all remaining input at the level)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{ id: "fb", match: { kind: "fallback" } },
-					{ id: "fb2", match: { kind: "fallback" } },
-				],
-			}),
-		).toThrow(/second fallback/);
+		badSpec(
+			[
+				{ id: "fb", match: { kind: "fallback" } },
+				{ id: "fb2", match: { kind: "fallback" } },
+			],
+			/second fallback/,
+		);
 	});
 
 	test("a non-bare rule declared after a fallback throws, while a bare rule after a fallback stays reachable", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{ id: "fb", match: { kind: "fallback" } },
-					{ id: "late", match: { kind: "words", words: ["a"] } },
-				],
-			}),
-		).toThrow(/can never match/);
+		badSpec(
+			[
+				{ id: "fb", match: { kind: "fallback" } },
+				{ id: "late", match: { kind: "words", word: "a" } },
+			],
+			/can never match/,
+		);
 		expect(() =>
 			defineCommand({
 				name: "ok",
@@ -1054,159 +1121,179 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("a second bare rule throws (the first owns flag-free empty input at the level)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{ id: "home", match: { kind: "bare" } },
-					{ id: "home2", match: { kind: "bare" } },
-				],
-			}),
-		).toThrow(/second bare/);
+		badSpec(
+			[
+				{ id: "home", match: { kind: "bare" } },
+				{ id: "home2", match: { kind: "bare" } },
+			],
+			/second bare/,
+		);
 	});
 
 	test("a word-prefix rule without payload room throws (the stripped word is the first positional)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "pre", match: { kind: "word-prefix", prefix: "+" } }],
-			}),
-		).toThrow(/arity error/);
+		badSpec(
+			[{ id: "pre", match: { kind: "word-prefix", prefix: "+" } }],
+			/arity error/,
+		);
+	});
+
+	test("a word-prefix rule whose args does not begin with its prefix throws (the usage line would route nothing)", () => {
+		badSpec(
+			[
+				{
+					id: "pre",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "<toolset>",
+					maxPositional: 1,
+				},
+			],
+			/must begin with the prefix/,
+		);
 	});
 
 	test("a then slot without payload room throws (the enum word must fit in the payload)", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "mode",
-						match: { kind: "words", words: ["mode"] },
-						then: { enum: ["on", "off"] },
-					},
-				],
-			}),
-		).toThrow(/at least 1/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "mode",
-						match: { kind: "words", words: ["mode"] },
-						subject: true,
-						maxPositional: 1,
-						then: { enum: ["on", "off"] },
-					},
-				],
-			}),
-		).toThrow(/at least 2/);
+		badSpec(
+			[
+				{
+					id: "mode",
+					match: { kind: "words", word: "mode" },
+					then: { enum: ["on", "off"] },
+				},
+			],
+			/at least 1/,
+		);
+		badSpec(
+			[
+				{
+					id: "mode",
+					match: { kind: "words", word: "mode" },
+					subject: true,
+					maxPositional: 1,
+					then: { enum: ["on", "off"] },
+				},
+			],
+			/at least 2/,
+		);
+		badSpec(
+			[
+				{
+					id: "pre",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<toolset>",
+					maxPositional: 1,
+					then: { enum: ["on", "off"] },
+				},
+			],
+			/at least 2/,
+		);
+	});
+
+	test("a then slot with payload words past the slot throws (they would be silently unvalidated)", () => {
+		badSpec(
+			[
+				{
+					id: "mode",
+					match: { kind: "words", word: "mode" },
+					args: "<g> <on>",
+					subject: true,
+					maxPositional: 3,
+					then: { enum: ["on", "off"] },
+				},
+			],
+			/silently unvalidated/,
+		);
+		// A word-prefix rule is subject-shaped without the flag: the stripped
+		// glyph word is the subject, so the slot pins the payload at two words.
+		badSpec(
+			[
+				{
+					id: "pre",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<toolset> <on>",
+					maxPositional: 3,
+					then: { enum: ["on", "off"] },
+				},
+			],
+			/silently unvalidated/,
+		);
 	});
 
 	test("a field the rule's shape never reads throws (it would be silently ignored at run time)", () => {
 		// A sub-carrying rule never runs; only its nested rules do.
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "fam",
-						match: { kind: "words", words: ["fam"] },
-						flags: { known: ["confirm"] },
-						sub: {
-							usage: "y",
-							rules: [{ id: "leaf", match: { kind: "fallback" } }],
-						},
+		badSpec(
+			[
+				{
+					id: "fam",
+					match: { kind: "words", word: "fam" },
+					flags: { known: ["confirm"] },
+					sub: {
+						usage: "y",
+						rules: [{ id: "leaf", match: { kind: "fallback" } }],
 					},
-				],
-			}),
-		).toThrow(/never does/);
+				},
+			],
+			/never does/,
+		);
 		// A bare rule runs only on empty input; payload fields never apply.
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [{ id: "home", match: { kind: "bare" }, maxPositional: 1 }],
-			}),
-		).toThrow(/only on empty input/);
+		badSpec(
+			[{ id: "home", match: { kind: "bare" }, maxPositional: 1 }],
+			/only on empty input/,
+		);
 	});
 
 	test("a field name the spec types do not know is dead too (a typo cannot silently no-op)", () => {
 		const rule = {
 			id: "typo",
-			match: { kind: "words", words: ["a"] } as const,
+			match: { kind: "words", word: "a" } as const,
 			maxPositonal: 1,
 		};
-		expect(() =>
-			defineCommand({ name: "bad", usage: "x", rules: [rule] }),
-		).toThrow(/maxPositonal/);
+		badSpec([rule], /maxPositonal.*its words rule never reads/);
 	});
 
 	test("a then slot without args or with an empty enum throws, and subject without then throws", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "mode",
-						match: { kind: "words", words: ["mode"] },
-						maxPositional: 1,
-						then: { enum: ["on", "off"] },
-					},
-				],
-			}),
-		).toThrow(/without args/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "mode",
-						match: { kind: "words", words: ["mode"] },
-						args: "<mode>",
-						maxPositional: 1,
-						then: { enum: [] },
-					},
-				],
-			}),
-		).toThrow(/empty enum/);
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{ id: "s", match: { kind: "words", words: ["s"] }, subject: true },
-				],
-			}),
-		).toThrow(/subject without a then slot/);
+		badSpec(
+			[
+				{
+					id: "mode",
+					match: { kind: "words", word: "mode" },
+					maxPositional: 1,
+					then: { enum: ["on", "off"] },
+				},
+			],
+			/without args/,
+		);
+		badSpec(
+			[
+				{
+					id: "mode",
+					match: { kind: "words", word: "mode" },
+					args: "<mode>",
+					maxPositional: 1,
+					then: { enum: [] },
+				},
+			],
+			/empty enum/,
+		);
+		badSpec(
+			[{ id: "s", match: { kind: "words", word: "s" }, subject: true }],
+			/subject without a then slot/,
+		);
 	});
 
 	test("a dead field inside a sub names its route path", () => {
-		expect(() =>
-			defineCommand({
-				name: "bad",
-				usage: "x",
-				rules: [
-					{
-						id: "fam",
-						match: { kind: "words", words: ["fam"] },
-						sub: {
-							usage: "y",
-							rules: [
-								{ id: "leaf", match: { kind: "fallback" }, subject: true },
-							],
-						},
+		badSpec(
+			[
+				{
+					id: "fam",
+					match: { kind: "words", word: "fam" },
+					sub: {
+						usage: "y",
+						rules: [{ id: "leaf", match: { kind: "fallback" }, subject: true }],
 					},
-				],
-			}),
-		).toThrow(/"fam\/leaf" declares subject/);
+				},
+			],
+			/"fam\/leaf" declares subject/,
+		);
 	});
 });
 
@@ -1263,5 +1350,166 @@ describe("path-typed dispatch", () => {
 		// @ts-expect-error — missing leaf paths must not typecheck
 		const broken: Handlers<typeof web, Ctx> = incomplete;
 		void broken;
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Argument completions over the word-prefix/subject/then specs: the constructs
+// the hardest matrix rows need. No suppliers — free-form payload positions
+// complete nothing, and the closed verb slot offers the enum words.
+// ---------------------------------------------------------------------------
+
+describe("argumentCompletions: tboxish", () => {
+	const complete = argumentCompletions(tboxish);
+
+	test("contested root with a glyph candidate, subjects completing nothing", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			// Declaration order: list, the + glyph (no trailing space), group.
+			["", ["list ", "+", "group ", "--help "]],
+			["l", ["list "]],
+			// At the complete glyph the rule is selected and the subject slot
+			// owns the position: nothing unsupplied.
+			["+", null],
+			// A committed bare glyph is an empty subject: a dead prefix.
+			["+ ", ["+ --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("the then slot after a committed subject, and the room-full states", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["+paint on ", ["+paint on --help "]],
+			["+paint on x ", ["+paint on x --help "]],
+			[
+				"list ",
+				["list --flat ", "list --active ", "list --inactive ", "list --help "],
+			],
+			["list --fl", ["list --flat "]],
+			["group ", ["group --help "]],
+			["group g1 ", ["group g1 edit ", "group g1 remove ", "group g1 --help "]],
+			["group g1 e", ["group g1 edit "]],
+			["group g1 junk ", ["group g1 junk --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+});
+
+describe("argumentCompletions: kbish", () => {
+	const complete = argumentCompletions(kbish);
+
+	test("required-then liveness and dead prefixes", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["", ["all ", "--help "]],
+			["a", ["all "]],
+			// Committing the fallback name leaves the line under-arity,
+			// awaiting the enum word: live, not dead.
+			["mykb ", ["mykb on ", "mykb off ", "mykb --help "]],
+			// Enum mismatch with the room full: dead.
+			["all bad ", ["all bad --help "]],
+			// Room full with the slot filled: live, but no next word.
+			["all on ", ["all on --help "]],
+			// Over-arity: dead.
+			["all on extra ", ["all on extra --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Argument completions with suppliers over the word-prefix/subject/then
+// specs: the glyph timing, the contested fallback, and the dedupe.
+// ---------------------------------------------------------------------------
+
+describe("argumentCompletions: tboxish with suppliers", () => {
+	const suppliers = {
+		group: (partial: string) =>
+			["alpha", "beta"].filter((n) => n.startsWith(partial)),
+		toolset: (partial: string) =>
+			["paint", "brush"].filter((t) => t.startsWith(partial)),
+		toggle: (partial: string) =>
+			["mykb", "yourkb"].filter((k) => k.startsWith(partial)),
+	};
+	const complete = argumentCompletions(tboxish, suppliers);
+
+	test("the glyph entry stays bare; the supplier goes live at the complete glyph", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			// Contested root: the fallback's supplier joins beside the selectors,
+			// after the spec vocabulary's words.
+			["", ["list ", "+", "group ", "mykb ", "yourkb ", "--help "]],
+			// At the complete glyph the subject slot is live: the supplier sees
+			// the stripped partial (empty here) and its values re-add the glyph.
+			["+", ["+paint ", "+brush "]],
+			["+p", ["+paint "]],
+			// A committed flag token the level rejects is a dead prefix even
+			// under a glyph-prefixed partial: the supplier is never consulted.
+			["--x +", null],
+			["--x ", ["--x --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("subjects and then slots own their words; the supplier waits", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["group ", ["group alpha ", "group beta ", "group --help "]],
+			["group a", ["group alpha "]],
+			// The then slot owns position 1 — the supplier is not consulted.
+			[
+				"group alpha ",
+				["group alpha edit ", "group alpha remove ", "group alpha --help "],
+			],
+			// A committed fallback word is its subject; the next slot is the enum's.
+			["foo ", ["foo on ", "foo off ", "foo --help "]],
+			["+paint ", ["+paint on ", "+paint off ", "+paint --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+});
+
+describe("argumentCompletions: kbish with a supplier", () => {
+	const complete = argumentCompletions(kbish, {
+		toggle: () => ["all", "yourkb"],
+	});
+
+	test("a supplier candidate equal to a selector is offered once, in its spec position", async () => {
+		await expectRow(complete, "", ["all ", "yourkb ", "--help "]);
+		// The selector's own line is unchanged.
+		await expectRow(complete, "all ", ["all on ", "all off ", "all --help "]);
+	});
+});
+
+// The liveness sweep over the two specs carrying the hardest constructs:
+// word-prefix subjects, subject-ordered then slots both optional and
+// required, and a required-then words rule. The spot-checks keep it from
+// passing vacuously: the glyph path, the enum slot behind a subject, and the
+// under-arity states the walker must keep offering candidates at.
+describe("argumentCompletions: liveness property", () => {
+	test("tboxish: every offered whole-word line routes or awaits a word", async () => {
+		const reachable = await sweepLiveness(tboxish, {
+			toolset: (partial) =>
+				["paint", "shell"].filter((t) => t.startsWith(partial)),
+			group: (partial) => ["g1", "g2"].filter((t) => t.startsWith(partial)),
+			toggle: (partial) => ["kb1"].filter((t) => t.startsWith(partial)),
+		});
+		expect(reachable.has("+paint on")).toBe(true);
+		expect(reachable.has("group g1 edit")).toBe(true);
+		expect(reachable.has("kb1 on")).toBe(true);
+	});
+
+	test("kbish: the under-arity states stay live all the way to the enum word", async () => {
+		const reachable = await sweepLiveness(kbish, {
+			toggle: (partial) => ["mykb"].filter((t) => t.startsWith(partial)),
+		});
+		expect(reachable.has("all on")).toBe(true);
+		expect(reachable.has("mykb on")).toBe(true);
 	});
 });

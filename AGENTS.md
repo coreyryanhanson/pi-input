@@ -20,8 +20,9 @@ under the same admission bar — never bespoke prose.
 
 - **Dependencies:** the node stdlib plus pi packages. This library serves the Pi
   ecosystem only and never aims beyond it, so a pi package becomes an ordinary
-  peer with its first real import (`0.1.0` declares none) — no optional peers,
-  no structural shims invented to avoid them.
+  peer with its first real import (`0.1.0` already peers
+  `@earendil-works/pi-tui`, type-only for the completion item shape) — no
+  optional peers, no structural shims invented to avoid them.
 - Source-only TypeScript: no build step; consumers compile the source.
 - Compile clean under `exactOptionalPropertyTypes` + `noUncheckedIndexedAccess`
   (every consumer uses those quirks).

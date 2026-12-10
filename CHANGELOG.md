@@ -4,6 +4,16 @@
 
 ### Added
 
+- `argumentCompletions(command, suppliers?)` — the argument-completion callback
+  for pi's `/command` machinery, derived from the spec: branch selectors, `then`
+  enums, declared flags and `--help` complete themselves, and only free-form
+  payload positions need suppliers. Free-form suppliers are keyed by leaf-rule
+  path (`CompletionSuppliers`, typed like `Handlers`) and receive the stripped
+  partial plus a `CompletionSlot` (`position`, `words`, `flags`); candidates
+  pass through unfiltered — filtering is the vocabulary owner's job — and every
+  emitted value is the completed line so far, ready to splice over the prefix pi
+  hands the callback. The callback is promise-returning and wires directly onto
+  `RegisteredCommand.getArgumentCompletions`.
 - `defineCommand` rejects specs declaring fields their rule's shape never reads
   — `flags`/`then`/`subject`/`maxPositional`/`details` on a rule carrying `sub`,
   payload fields on a `bare` rule, a `then` slot without `args` or with an empty

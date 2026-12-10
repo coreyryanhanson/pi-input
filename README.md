@@ -1,8 +1,9 @@
 # pi-input
 
 A library for pi plugin developers that turns what the user typed or selected
-into structured data a handler can act on — command tokenization, dispatch, help
-and usage — eliminating the CLI plumbing every pi extension repeats.
+into structured data a handler can act on — command tokenization, dispatch,
+help, usage and argument completions — eliminating the CLI plumbing every pi
+extension repeats.
 
 `pi-input` is **not** a pi extension itself. It is a dependency that your
 extension imports. Your extension owns the command semantics, the status output,
@@ -17,6 +18,10 @@ and the user-facing surfaces.
 ```bash
 npm install pi-input
 ```
+
+`pi-input` declares one peer, `@earendil-works/pi-tui` (type-only — for the
+completion item shape; your extension already resolves it at runtime as a pi
+extension). npm installs it if missing.
 
 Then import a subpath in your extension (there is no root export by design):
 
@@ -70,10 +75,10 @@ const web = defineCommand({
 	usage: "on | off | cookies",
 	rules: [
 		{ id: "home", match: { kind: "bare" } }, // bare /web: live status + menu
-		{ id: "on", match: { kind: "words", words: ["on"] }, summary: "turn on" },
+		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
 		{
 			id: "cookies",
-			match: { kind: "words", words: ["cookies"] },
+			match: { kind: "words", word: "cookies" },
 			sub: cookies
 		},
 		{ id: "unknown", match: { kind: "fallback" }, maxPositional: 1 }
@@ -86,7 +91,7 @@ type WebPath = import("pi-input/command").CommandPaths<typeof web>;
 
 ### Match kinds
 
-- `words` — the only verb matcher: the leading words must match exactly, and up
+- `words` — the only verb matcher: the selector word must match exactly, and up
   to `maxPositional` (default 0) further words become the payload. Rules are
   evaluated in order; first match wins; a matched rule owns the outcome, so a
   failing words rule never falls through to a later `fallback`.
@@ -124,11 +129,14 @@ A rule that takes payload words may declare `then: { enum, optional? }` — a
 closed verb slot validated after the payload. Without `subject`, the enum word
 is the trailing payload word (`install [chromium|firefox]`); with
 `subject: true`, the first payload word is a free-form subject and the enum word
-follows it (`<group> [on|off]`). With `optional: true`, zero payload runs with
-`args: []` and subject-only input runs with the subject alone; a required slot
-refuses under-arity input. Refusals are structural: the error quotes the rule's
-own `args` grammar plus the standard pointer. Semantic validation (names against
-live state) stays in handlers.
+follows it (`<group> [on|off]`). A word-prefix rule is subject-shaped without
+the flag — its stripped word is the subject — so a subject-shaped rule's `then`
+slot takes exactly the subject and the enum word (`maxPositional: 2`); a
+trailing-slot rule keeps the words before the enum free. With `optional: true`,
+zero payload runs with `args: []` and subject-only input runs with the subject
+alone; a required slot refuses under-arity input. Refusals are structural: the
+error quotes the rule's own `args` grammar plus the standard pointer. Semantic
+validation (names against live state) stays in handlers.
 
 ### Dispatch
 
@@ -186,7 +194,7 @@ All read the same spec, so help cannot drift from dispatch:
 - `describe(command)` — the `registerCommand` description, derived from the
   spec's grammar.
 - `reservedLiterals(group)` — the reserved literals derived from one grammar
-  level: the declared `words` plus every `then` enum value at that level, for
+  level: the declared `word` plus every `then` enum value at that level, for
   data-creation-time validation. Reservation is level-scoped — a literal is
   matched only at the level that declares it — so pass the level whose data
   creation you validate (the root for group names, the `profile` level for
@@ -197,11 +205,124 @@ Renderer paths are the route path: rule ids `/`-joined without the command name
 handler `input.path` use, so a handler can re-render help for its own path with
 `helpText(command, input.path)`. Every rendered invocation — usage lines, menu
 entries, error sentences and pointers — derives from the typed match (the
-declared `words`, the prefix glyph), never from the rule id: bare and fallback
+declared `word`, the prefix glyph), never from the rule id: bare and fallback
 rules render as their level's address, so any text the engine renders routes
 back when typed. Rule ids stay internal identity (handler keys, route paths) and
 need not be typeable. Note for lint setups: the spec field `then` can trip
 `no-thenable` lints — disable that rule for files that declare specs.
+
+## Command argument completions
+
+`argumentCompletions` derives the argument-completion callback pi's `/command`
+machinery expects straight from the spec — no per-command completion code. Wire
+it once at `registerCommand` and every position the grammar admits completes
+itself:
+
+```ts
+import { argumentCompletions } from "pi-input/command";
+
+pi.registerCommand("api", {
+	name: "api",
+	description: describe(api),
+	getArgumentCompletions: argumentCompletions(api, suppliers)
+});
+```
+
+### The callback contract
+
+pi calls the callback per keystroke with the raw argument text before the cursor
+— everything after the command name and its separating space, untokenized — and
+splices the returned item's `value` over that whole prefix. Every value is
+therefore the completed line so far with a trailing space (`de` → `defaults␣`),
+never a bare next token. The callback sees only text before the cursor; pi
+re-appends any after-cursor text, modulo `applyCompletion`'s quote-adjustment
+edge, so values assume the cursor sits at the token being typed.
+
+The helper lexes the prefix with the same scan `tokenize` wraps and walks the
+spec with the same positional logic `route` applies, deriving each position's
+legal continuations:
+
+- Branch selectors at a contested first position — the level's first word, where
+  no rule owns the position yet — plus a `word-prefix` glyph while it is still
+  being typed.
+- The `then` enum at the closed verb slot.
+- The owning rule's declared flags at any position (`--name` for bools,
+  `--name=` for value flags), never an ancestor's; consumed flags are
+  re-offered, since re-setting a flag is accepted.
+- `--help` everywhere, last — the router's own vocabulary, accepted at every
+  state.
+
+A candidate is offered only when committing it keeps the line routable, so the
+popup never offers a line the router can never accept. At a dead prefix
+(over-arity, an unrepairable enum mismatch, an empty subject, a committed flag
+the rule rejects) nothing is offered but `--help`; a line whose payload room is
+full offers no next word but keeps its flags. A candidate containing whitespace
+is emitted quoted and closed before the trailing space; an unterminated-quote
+tail is completed by closing the quote first.
+
+### Suppliers
+
+Free-form payload positions — subjects, positional payloads, `fallback` bodies —
+have no spec vocabulary. The optional supplier map answers them, keyed by
+leaf-rule path, the same keys as `Handlers`, so a typo'd key in an inline
+literal is a compile error (wire inline literals; a map assembled as a
+wider-typed variable compiles while its unknown keys silently never fire):
+
+```ts
+const suppliers = {
+	verify: (partial, slot) =>
+		slot.position === 0
+			? domains.filter((d) => d.startsWith(partial))
+			: (guides[slot.words[0]] ?? []).filter((g) => g.startsWith(partial))
+};
+```
+
+- `position` is the 0-based free-payload index the partial word fills (0 =
+  subject); `words` lists the payload words already committed at this rule,
+  exactly as the handler will receive them as `args`; `flags` lists the raw flag
+  tokens seen so far, verbatim as typed — not resolved against a leaf, because
+  at a contested position no leaf owns them yet.
+- `partial` is the token text under the cursor with any opening quote stripped
+  and in-quote escapes unescaped (`"coo` → `coo`); under a `word-prefix` rule
+  the glyph is stripped too, for that rule's supplier alone. Value assembly
+  re-escapes with the same rule and re-adds the glyph.
+- **Suppliers own their filtering.** Candidates pass through the helper
+  unfiltered, which only wraps them — a candidate starting with `--` is the one
+  drop: the grammar classifies any `--` token as a flag, so a positional with a
+  `--` prefix could never route. Order safest-first: pi accepts the highlighted
+  item, and for completions that is the list's first entry, so the first
+  candidate is one keystroke from invocation — never destructive-first.
+- Suppliers run per keystroke; pi serializes completion requests and passes no
+  abort signal, so stick to cheap, cached reads — memory or a cached disk read,
+  the vocabulary owner's call. A throwing supplier counts as no candidates, and
+  an empty candidate counts as no candidate.
+- Flag values complete nothing: they are neither spec vocabulary nor payload
+  positions, so a supplier cannot reach them.
+- A `word-prefix` supplier is first consulted once its glyph is completely typed
+  — never mid-glyph, where the stripped partial does not exist — and sees the
+  stripped `partial`, empty at the bare glyph. A rule without a supplier
+  completes nothing past the glyph: the subject is typed blind.
+- At a contested first position a fallback's `position: 0` candidates join the
+  branch selectors; spec vocabulary is offered first and the union dedupes
+  first-occurrence-wins, so a word both a selector and a supplier own is offered
+  once, in its spec position.
+
+### Keyboard flow and caveats
+
+- Completions pop as you type; Tab accepts the highlighted suggestion. With the
+  popup dismissed, only letters, digits, `-`, `.` and `_` re-open it — a space
+  or a glyph typed into a closed popup pops nothing until the next such
+  character.
+- With the popup dismissed, Tab in argument context opens pi's file-attachment
+  completion instead of the argument list. pi owns that trigger; pi-input
+  documents it, not fixes it.
+- A token under the cursor that begins with `@` is completed by pi's
+  file-attachment machinery before the command-argument branch; committed
+  `@`-shaped tokens earlier in the line still reach the callback's suppliers.
+  When the received prefix itself begins with `@`, pi appends its own separator
+  space after the helper's, doubling it — cosmetic, since routing collapses
+  whitespace runs, and accepted: suppressing the helper's space would depend on
+  an internal pi branch pi-input cannot test.
 
 ---
 

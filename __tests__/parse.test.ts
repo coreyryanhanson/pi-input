@@ -1,5 +1,66 @@
-import { tokenize } from "../src/parse.ts";
+import { escape, tokenize, unescape } from "../src/parse.ts";
 import { describe, expect, test } from "vitest";
+
+/**
+ * A frozen copy of pi's tokenizer. This suite is differential against it
+ * because pi is not a dependency and its exports map blocks deep imports.
+ */
+function piPort(raw: string): string[] {
+	const tokens: string[] = [];
+	let current = "";
+	// Whether a token has started, so quoted empty strings ("") are kept as tokens
+	let hasToken = false;
+	let inQuote: string | null = null;
+	// Where the open quote started, so an unclosed quote can be re-read as literal text
+	let quoteStart = 0;
+
+	for (let i = 0; i < raw.length; i++) {
+		const char = raw[i] as string;
+
+		if (inQuote) {
+			if (char === "\\" && raw[i + 1] === inQuote) {
+				// A backslash before the open quote's character keeps it as text:
+				// "say \"hi\"" gives say "hi"
+				current += inQuote;
+				i++;
+			} else if (char === inQuote) {
+				inQuote = null;
+			} else {
+				current += char;
+			}
+		} else if ((char === '"' || char === "'") && !hasToken) {
+			// Quotes only open at the start of a token, so apostrophes inside
+			// words stay literal
+			inQuote = char;
+			quoteStart = i;
+			hasToken = true;
+		} else if (/\s/.test(char)) {
+			if (hasToken) {
+				tokens.push(current);
+				current = "";
+				hasToken = false;
+			}
+		} else {
+			current += char;
+			hasToken = true;
+		}
+
+		if (inQuote && i === raw.length - 1) {
+			// Unclosed quote: keep the quote character as text and re-read the
+			// rest normally (current was empty when the quote opened, because
+			// quotes only open a new token)
+			inQuote = null;
+			current = raw[quoteStart] as string;
+			i = quoteStart;
+		}
+	}
+
+	if (hasToken) {
+		tokens.push(current);
+	}
+
+	return tokens;
+}
 
 describe("tokenize", () => {
 	// Ported verbatim from pi's fixture table for parseCommandArgs
@@ -144,5 +205,70 @@ describe("tokenize", () => {
 	// A measured-grammar row pi's table does not contain.
 	test("quote never opens mid-token, so adjacent quotes stay literal", () => {
 		expect(tokenize('"a""b"')).toEqual(['a"b"']);
+	});
+
+	// The grammar's character set: a word character, whitespace, both quote
+	// characters, the escape character, `=` for flag values, and `-` for flag
+	// dashes.
+	const corpusAlphabet = ["a", " ", '"', "'", "\\", "=", "-"];
+
+	// Every string of length 0 through 5 over the alphabet, plus the fixture
+	// inputs — short enough to enumerate exhaustively, long enough to reach
+	// every recovery and escape shape the grammar admits.
+	function buildCorpus(): string[] {
+		const corpus = piFixtures.map((fixture) => fixture.input);
+		corpus.push("");
+		let layer = [""];
+		for (let length = 1; length <= 5; length++) {
+			const next: string[] = [];
+			for (const prefix of layer) {
+				for (const char of corpusAlphabet) next.push(prefix + char);
+			}
+			corpus.push(...next);
+			layer = next;
+		}
+		return corpus;
+	}
+
+	test("tokenize matches the frozen pi port over the fixture table and a generated corpus", () => {
+		for (const raw of buildCorpus()) {
+			expect(tokenize(raw), JSON.stringify(raw)).toEqual(piPort(raw));
+		}
+	});
+});
+
+// `escape` and `unescape` are the paired statement of scan's in-quote
+// escape rule; the round trip must hold wherever a supplier's candidate
+// is quoted for the line and later read back.
+describe("escape and unescape", () => {
+	test("round-trip and match the lexer's in-quote decode", () => {
+		for (const quote of ['"', "'"]) {
+			for (const text of [
+				"",
+				"a",
+				"a b",
+				`a${quote}b`,
+				`a\\${quote}b`,
+				"a\\\\b",
+				`a\\b${quote}`,
+				`\\${quote}`,
+				"日本語 🎉",
+			]) {
+				expect(unescape(escape(text, quote), quote), JSON.stringify(text)).toBe(
+					text,
+				);
+			}
+		}
+		// unescape collapses exactly `\quote`, matching scan's in-quote branch:
+		// an escaped quote becomes the quote...
+		expect(unescape('a\\"b', '"')).toBe('a"b');
+		// ...a doubled backslash keeps its backslashes (C:\dir\file style)...
+		expect(unescape("a\\\\b", '"')).toBe("a\\\\b");
+		// ...and any other backslash stays literal.
+		expect(unescape("a\\b", '"')).toBe("a\\b");
+		// The documented exception: text ending in a backslash cannot be quoted
+		// representably — the assembled form `a\"` reads back as `a"` — so a
+		// supplier must not emit one.
+		expect(unescape('a\\"', '"')).toBe('a"');
 	});
 });

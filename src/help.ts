@@ -1,0 +1,136 @@
+/**
+ * The renderers derived from the spec: usage, menus, help text, pointers,
+ * and descriptions. All resolve against the spec, so no rendered string
+ * can diverge from what routing accepts.
+ */
+
+import { addressOf, formOf, joinAddr } from "./spec.ts";
+import type { Command, Group, Rule, RuleFlags } from "./spec.ts";
+
+interface ResolvedPath {
+	/** Deepest level the path reaches. */
+	level: Group;
+	/** The leaf rule, when the path ends at one. */
+	rule?: Rule;
+	/** Typed address of the path ("web cookies remove") — what a user types
+	 * to select it. */
+	address: string;
+	/** The grammar form: the address plus the leaf rule's `args`, or the
+	 * level's `usage` for a group path. */
+	form: string;
+}
+
+/** Resolve a renderer path — the route path: rule ids `/`-joined without the
+ * command name (`cookies/remove`), `undefined` or `""` for the root — and
+ * derive its typed address and grammar form. This is the same string a
+ * `Route` or a handler `input` carries, so a handler can re-render help for
+ * its own path directly. */
+function resolve(command: Command, path: string | undefined): ResolvedPath {
+	const ids = path ? path.split("/") : [];
+	let level: Group = command;
+	let address = command.name;
+	for (let i = 0; i < ids.length; i++) {
+		const id = ids[i] as string;
+		const rule = level.rules.find((r) => r.id === id);
+		if (rule === undefined) {
+			throw new Error(
+				`pi-input/command: help path "${path}" has no rule "${id}" under /${address}`,
+			);
+		}
+		if (rule.sub) {
+			address = addressOf(rule, address);
+			level = rule.sub;
+		} else {
+			if (i < ids.length - 1) {
+				throw new Error(
+					`pi-input/command: help path "${path}" continues past leaf rule "${id}"`,
+				);
+			}
+			return {
+				level,
+				rule,
+				address: addressOf(rule, address),
+				form: formOf(rule, address),
+			};
+		}
+	}
+	return {
+		level,
+		address,
+		form: joinAddr(address, level.usage),
+	};
+}
+
+/** `"Usage: /web cookies remove <name>"` — the resolved path's grammar form.
+ * The path is the route form (`cookies/remove`); omit it for the root. */
+export function usageLine(command: Command, path?: string): string {
+	const { form } = resolve(command, path);
+	return `Usage: /${form}`;
+}
+
+/** The bare-`/cmd` menu: one line per top-level rule that declares a
+ * `summary`. The home `bare` rule and a summary-less echo `fallback` carry no
+ * summary and stay out; menu membership is a visible spec decision. */
+export function menuLines(command: Command): string[] {
+	return menuLinesAt(command, command.name);
+}
+
+function menuLinesAt(group: Group, address: string): string[] {
+	const lines: string[] = [];
+	for (const rule of group.rules) {
+		if (rule.summary === undefined) continue;
+		lines.push(`  /${formOf(rule, address)} --help — ${rule.summary}`);
+	}
+	return lines;
+}
+
+/** The per-family block (`/web cookies --help`): usage line, one menu line
+ * per rule that declares a `summary`, and the level's `notes`. When `path`
+ * (the route form, `cookies/remove`; omitted for the root) resolves to a leaf
+ * rule, renders that rule's block instead: its `args` grammar, flags and
+ * `details`. */
+export function helpText(command: Command, path?: string): string {
+	const { level, address, rule } = resolve(command, path);
+	const lines: string[] = [usageLine(command, path)];
+	if (rule) {
+		if (rule.details !== undefined && rule.details.length > 0) {
+			lines.push("", ...rule.details);
+		}
+		if (rule.flags !== undefined)
+			lines.push("", `Flags: ${flagSummary(rule.flags)}`);
+		return lines.join("\n");
+	}
+	const menu = menuLinesAt(level, address);
+	if (menu.length > 0) lines.push("", ...menu);
+	if (level.notes !== undefined && level.notes.length > 0)
+		lines.push("", ...level.notes);
+	return lines.join("\n");
+}
+
+function flagSummary(flags: RuleFlags): string {
+	const parts = [
+		...(flags.known ?? []).map((name) => `--${name}`),
+		...(flags.values ?? []).map((name) => `--${name}=<value>`),
+	];
+	return parts.join(", ");
+}
+
+/** The standard error pointer sentence for a typed address. */
+export function pointerFor(address: string): string {
+	return `See: /${address} --help.`;
+}
+
+/** `See: /web cookies --help.` — the standard error pointer, built on the
+ * typed address so the pointer routes back when typed. The path is the route
+ * form (`cookies/remove`); omit it for the root. Like the other renderers it
+ * resolves against the spec, so a malformed path throws. */
+export function pointer(command: Command, path?: string): string {
+	const { address } = resolve(command, path);
+	return pointerFor(address);
+}
+
+/** The `registerCommand` description. The grammar string lives in the spec,
+ * so the description and the help output cannot diverge. */
+export function describe(command: Command): string {
+	return `/${command.name} ${command.usage}`;
+}

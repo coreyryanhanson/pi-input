@@ -6,31 +6,92 @@
  * The grammar is pinned by the fixture table in `__tests__/parse.test.ts`; pi
  * itself is not a dependency and its exports map blocks deep imports, so
  * parity is verified out-of-band rather than in CI.
+ *
+ * `scan` is the same lexer with spans and tail state: the completion walker
+ * reads the committed tokens and the raw tail — the token under the cursor
+ * and its quote state — from the one pass `tokenize` wraps. The escaping
+ * rule exists here and only here, stated once as the `escape`/`unescape`
+ * pair below; everything that assembles or filters quoted text consumes it.
  */
 
+/** One lexed token: the logical text plus the raw span it was read from.
+ * `start` is the raw offset of the token's first character — an opening quote
+ * for a quoted token — and `end` one past its last; `text` is the dequoted
+ * text, so a quoted token's span is wider than its text. A token recovered
+ * from an unterminated quote keeps the quote character in its text. */
+export interface SpanToken {
+	text: string;
+	start: number;
+	end: number;
+}
+
+/** How the raw text ends:
+ *
+ * - `whitespace` — after whitespace, or before any input: every token is
+ *   committed and the next token has not begun.
+ * - `closed-quote` — directly after a closing quote: the quoted token is
+ *   committed, and because quotes never reopen mid-token the next character
+ *   typed would splice onto it, so a continuation needs a separator space.
+ * - `partial` — mid-token: the token from raw offset `start` on is still
+ *   being typed. `quote` is the open quote character when the partial began
+ *   with one and that quote is still open — an unterminated tail is one
+ *   partial token beginning at its opening quote — and `null` when the
+ *   partial is unquoted.
+ */
+export type ScanTail =
+	| { kind: "whitespace" }
+	| { kind: "closed-quote" }
+	| { kind: "partial"; start: number; quote: string | null };
+
+export interface Scan {
+	/** The tokens before the partial tail — the committed prefix. At a
+	 * `partial` tail this excludes the token under the cursor, and, when a
+	 * quote is open there, everything the recovery re-read pushed inside the
+	 * quote region; at a boundary it is every token. */
+	committed: SpanToken[];
+	/** Every token the raw text yields — the recovered view `tokenize`
+	 * returns, with the tail's in-progress token pushed at the end. */
+	tokens: SpanToken[];
+	/** The tail state at the raw end. */
+	tail: ScanTail;
+}
+
 /**
- * Split a raw command string into whitespace-delimited tokens.
+ * Lex a raw argument string into spanned tokens plus the tail state at the
+ * raw end.
  *
  * Whitespace delimits tokens; `"…"` and `'…'` quoting makes inner whitespace
  * significant; a backslash immediately before the enclosing quote character
  * escapes that quote, and every other backslash, inside or outside quotes, is
  * literal. Quotes open only at token start, so `it's` stays whole.
  * Unterminated quotes recover: the quote becomes literal text and the space
- * still splits. Because quotes never open mid-token, a value cannot be
+ * still splits, and the re-read can itself push tokens, open a further quote
+ * and recover again. Because quotes never open mid-token, a value cannot be
  * quoted — a token starting with `--` is always a flag token, never a
  * positional (`--code="a b"` yields the value `"a` plus a stray `b"`).
  */
-export function tokenize(raw: string): string[] {
-	const tokens: string[] = [];
+export function scan(raw: string): Scan {
+	const tokens: SpanToken[] = [];
 	let current = "";
 	// Whether a token has started, so quoted empty strings ("") are kept as tokens
 	let hasToken = false;
 	let inQuote: string | null = null;
 	// Where the open quote started, so an unclosed quote can be re-read as literal text
 	let quoteStart = 0;
+	// Where the token in progress began, so tokens carry raw spans
+	let tokenStart = 0;
+	// Whether the character just consumed closed a quote, so the tail tells a
+	// completed quoted token from one still being typed
+	let closedQuote = false;
+	// The raw offset of a quote still open at the raw end, recorded when the
+	// recovery re-read first runs; a further quote the re-read itself leaves
+	// open does not overwrite it, because the raw text's unterminated region
+	// begins at the first quote
+	let tailQuote: number | null = null;
 
 	for (let i = 0; i < raw.length; i++) {
 		const char = raw[i] as string;
+		closedQuote = false;
 
 		if (inQuote) {
 			if (char === "\\" && raw[i + 1] === inQuote) {
@@ -40,6 +101,7 @@ export function tokenize(raw: string): string[] {
 				i++;
 			} else if (char === inQuote) {
 				inQuote = null;
+				closedQuote = true;
 			} else {
 				current += char;
 			}
@@ -48,14 +110,16 @@ export function tokenize(raw: string): string[] {
 			// words stay literal
 			inQuote = char;
 			quoteStart = i;
+			tokenStart = i;
 			hasToken = true;
 		} else if (/\s/.test(char)) {
 			if (hasToken) {
-				tokens.push(current);
+				tokens.push({ text: current, start: tokenStart, end: i });
 				current = "";
 				hasToken = false;
 			}
 		} else {
+			if (!hasToken) tokenStart = i;
 			current += char;
 			hasToken = true;
 		}
@@ -63,7 +127,10 @@ export function tokenize(raw: string): string[] {
 		if (inQuote && i === raw.length - 1) {
 			// Unclosed quote: keep the quote character as text and re-read the
 			// rest normally (current was empty when the quote opened, because
-			// quotes only open a new token)
+			// quotes only open a new token). The re-read yields the recovered
+			// tokens pi's contract pins; the completer reads the quote region
+			// itself as one partial tail.
+			if (tailQuote === null) tailQuote = quoteStart;
 			inQuote = null;
 			current = raw[quoteStart] as string;
 			i = quoteStart;
@@ -71,8 +138,57 @@ export function tokenize(raw: string): string[] {
 	}
 
 	if (hasToken) {
-		tokens.push(current);
+		tokens.push({ text: current, start: tokenStart, end: raw.length });
 	}
 
-	return tokens;
+	let tail: ScanTail;
+	let committed: SpanToken[];
+	if (tailQuote !== null) {
+		const at = tailQuote;
+		tail = { kind: "partial", start: at, quote: raw[at] as string };
+		committed = tokens.filter((token) => token.end <= at);
+	} else if (!hasToken) {
+		tail = { kind: "whitespace" };
+		committed = tokens;
+	} else if (closedQuote) {
+		tail = { kind: "closed-quote" };
+		committed = tokens;
+	} else {
+		tail = { kind: "partial", start: tokenStart, quote: null };
+		committed = tokens.slice(0, -1);
+	}
+
+	return { committed, tokens, tail };
+}
+
+/** Escapes `quote` inside `text` with a backslash — the inverse of `scan`'s
+ * in-quote branch — so the text reads back literally inside a region quoted
+ * with `quote`; a backslash itself stays literal. The one shape this cannot
+ * express is text ending in a backslash — the backslash would escape the
+ * closing quote — so a supplier must not emit one. */
+export function escape(text: string, quote: string): string {
+	return text.replaceAll(quote, `\\${quote}`);
+}
+
+/** Undoes `escape` on quoted-region text: collapses `\quote` to the quote
+ * and leaves every other backslash literal, matching `scan`'s in-quote
+ * branch. */
+export function unescape(text: string, quote: string): string {
+	let out = "";
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i] as string;
+		if (char === "\\" && text[i + 1] === quote) {
+			out += quote;
+			i++;
+		} else {
+			out += char;
+		}
+	}
+	return out;
+}
+
+/** Split a raw command string into the dequoted texts of the tokens `scan`
+ * lexes — the pi-shape view of the one grammar `scan` documents. */
+export function tokenize(raw: string): string[] {
+	return scan(raw).tokens.map((token) => token.text);
 }

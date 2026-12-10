@@ -31,6 +31,9 @@
 	"exports": {
 		"./command": "./src/command.ts"
 	},
+	"peerDependencies": {
+		"@earendil-works/pi-tui": "*"
+	},
 	"files": [
 		"src",
 		"README.md"

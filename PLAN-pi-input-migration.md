@@ -71,7 +71,7 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
 
 ## 3. The contracts
 
-### 3.1 Tokenizer (`src/parse.ts`, internal)
+### 3.1 Tokenizer (`src/command/parse.ts`, internal)
 
 ```ts
 tokenize(raw: string): string[]; // internal to pi-input/command; no exports-map entry
@@ -106,15 +106,16 @@ Measured grammar (conforms to pi's parser):
 
 Conformance rule: for every input, `tokenize(raw)` deep-equals pi's
 `parseCommandArgs(raw)` — including empty input, where both return `[]`. pi is
-not a dependency and its exports map blocks deep imports, so parity is verified
-out-of-band, not in CI.
+not a dependency and its exports map blocks deep imports, so parity is pinned in
+CI by the frozen port of pi's tokenizer and the generated corpus in
+`__tests__/parse.test.ts`; live comparison against pi itself stays out-of-band.
 
 Consequence every consumer inherits: quote-stripping. Any payload that today's
 splitters keep verbatim loses its matched surrounding quotes (`name "my kb"`
 arrives as `my kb`, not `"my kb"`). Portal's row in §4 is the user-visible case;
 host, tbox and gnubrain payloads ride the same change.
 
-### 3.2 Spec API (`src/command.ts`)
+### 3.2 Spec API (`src/command/index.ts`)
 
 ```ts
 type Match =
@@ -128,7 +129,7 @@ interface Rule {
 	match: Match;
 	args?: string; // grammar for help, e.g. "<domain> [guide]"
 	summary?: string;
-	details?: string[];
+	details?: readonly string[];
 	flags?: { known?: readonly string[]; values?: readonly string[] }; // known: bare bool flags; values: flags that require `--name=value`
 	maxPositional?: number; // default 0; payload words allowed after `words`
 	subject?: boolean; // the first payload word is a free-form subject; the enum slot, when present, follows it
@@ -140,8 +141,8 @@ interface Group {
 	// the shape a rule's `sub` shares with the root: routing, help and reserved
 	// literals read it; only the root carries a `name`
 	usage: string; // grammar only, no "Usage: " prefix
-	rules: Rule[];
-	notes?: string[];
+	readonly rules: readonly Rule[];
+	readonly notes?: readonly string[];
 }
 
 interface Command extends Group {
@@ -243,6 +244,7 @@ type Route<Path = string> =
 			kind: "error";
 			path: string;
 			reason: ErrorReason;
+			form: string; // the grammar form of the rule that rejected the input, or of the rejecting level for `unknown-input` and `unknown-flag`
 			message: string;
 			level: "error";
 	  };
@@ -309,11 +311,16 @@ type Handler<Ctx, Path = string> = (
   returns `Route<Path>`, so the dispatch site's `handlers[route.path]` stays a
   total lookup with no `undefined` branch. `defineCommand` is a const-generic
   helper that derives the path union from the spec, so a missing or extra
-  handler is a **type error** at every level. The derivation counts leaf rules
-  only — a rule carrying a `sub` contributes its nested paths and never its own
-  id, which no route ever targets. If a consumer's derivation proves fragile,
-  the fallback is a hand-declared `type Path = "cookies/import" | …` plus a test
-  that the spec and the union agree.
+  handler is a **type error** at every level. Sub-groups are declared with
+  `defineGroup`, the same const-generic helper scoped to a `Group`: it keeps the
+  nested ids and match kinds literal so the derivation reaches paths like
+  `cookies/import` — a sub declared as a plain const or annotated `: Group`
+  widens them to `string` and silently loses the guarantee — and asserts the
+  level at its own declaration. The derivation counts leaf rules only — a rule
+  carrying a `sub` contributes its nested paths and never its own id, which no
+  route ever targets. If a consumer's derivation proves fragile, the fallback is
+  a hand-declared `type Path = "cookies/import" | …` plus a test that the spec
+  and the union agree.
 - Handlers are async, receive `ctx`, and may emit several messages through their
   own context; the router never dispatches on their behalf.
 - Handlers never see raw text — no `raw`/`rest` field exists. The router takes
@@ -536,8 +543,9 @@ const web = defineCommand({
 `bare` rule whose handler delegates to `list`):
 
 ```ts
-const cookies = {
-	// a Group: no `name` — the carrying rule's `id` is the identity
+const cookies = defineGroup({
+	// no `name` — the carrying rule's `id` is the identity; defineGroup keeps
+	// the rule ids literal, which the path derivation is computed from
 	usage:
 		"list | clear [--confirm] | import [file] | export [file] | remove <name> [--confirm] | forget <domain> [--confirm]",
 	rules: [
@@ -575,7 +583,7 @@ const cookies = {
 			flags: { known: ["confirm"] }
 		}
 	]
-};
+});
 ```
 
 ### 7.3 `/web profile`
@@ -584,8 +592,9 @@ Bare `/web profile` lists (a `bare` rule delegating to `list`); the single-word
 fallback is last:
 
 ```ts
-const profile = {
-	// a Group: no `name` — the carrying rule's `id` is the identity
+const profile = defineGroup({
+	// no `name` — the carrying rule's `id` is the identity; defineGroup keeps
+	// the rule ids literal, which the path derivation is computed from
 	usage:
 		"list | create <name> | <name> | none | session | clear <name> | clear-all [--confirm] | delete <name> | prune [--confirm]",
 	rules: [
@@ -628,7 +637,7 @@ const profile = {
 			maxPositional: 1
 		}
 	]
-};
+});
 ```
 
 ## 8. Phase 2 — host

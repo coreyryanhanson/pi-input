@@ -68,7 +68,29 @@ and error pointers. Declare the command once; parsing, help and errors come from
 the shared import — a new `/foo` command adds only its command semantics.
 
 ```ts
-import { defineCommand, route, Handlers } from "pi-input/command";
+import { defineCommand, defineGroup, route, Handlers } from "pi-input/command";
+
+// Sub-groups are declared with defineGroup, the const-generic counterpart of
+// defineCommand: it keeps the rule ids and match kinds literal, which the
+// path derivation (`CommandPaths`, `Handlers`) is computed from. A group
+// declared as a plain const or annotated `: Group` widens those to `string`
+// and silently loses the path-type guarantee.
+const cookies = defineGroup({
+	usage: "list | clear [--confirm]",
+	rules: [
+		{ id: "home", match: { kind: "bare" } }, // bare /web cookies: list
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list cookies"
+		},
+		{
+			id: "clear",
+			match: { kind: "words", word: "clear" },
+			flags: { known: ["confirm"] }
+		}
+	]
+});
 
 const web = defineCommand({
 	name: "web",
@@ -172,11 +194,12 @@ if (r.kind === "run") {
 Error routes carry a structural `reason` (`unknown-flag`, `missing-value`,
 `empty-value`, `arity`, `enum`, `empty-subject`, `unknown-input`), the
 route-form `path` of the level that rejected the input (`""` at the command
-root), and a default-rendered message; every error ends with a pointer
+root), the rejecting rule's grammar `form` (the level's for `unknown-input` and
+`unknown-flag`), and a default-rendered message; every error ends with a pointer
 (`See: /web cookies --help.`). Vocabulary stays caller-owned: override the
 wording per reason at the dispatch site without forking the router — the `path`
-field lets an overridden message rebuild the pointer and lets dispatch branch
-per family without string-parsing.
+field lets an overridden message rebuild the pointer, `form` lets it rebuild the
+usage sentence, and both let dispatch branch per family without string-parsing.
 
 ### Help renderers
 
@@ -252,7 +275,8 @@ legal continuations:
 - `--help` everywhere, last — the router's own vocabulary, accepted at every
   state.
 
-A candidate is offered only when committing it keeps the line routable, so the
+A candidate is offered only when committing it keeps the line routable — or
+leaves it under its payload room, an arity error the next words repair — so the
 popup never offers a line the router can never accept. At a dead prefix
 (over-arity, an unrepairable enum mismatch, an empty subject, a committed flag
 the rule rejects) nothing is offered but `--help`; a line whose payload room is

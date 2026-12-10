@@ -1,6 +1,6 @@
 /**
  * The argument-completion walker: walks the committed words down the levels
- * with the grammar's positional semantics (via `judge`) and answers the
+ * with the shared run-a-rule verdict (`verdict`) and answers the
  * position the partial token would fill, then assembles each candidate into
  * the value pi splices over the prefix.
  */
@@ -8,20 +8,25 @@
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { escape, scan, unescape, type ScanTail } from "./parse.ts";
 import {
-	addressOf,
 	joinRoute,
+	positionalRoom,
 	type Command,
 	type CommandPaths,
 	type Rule,
 	type RuleFlags,
 } from "./spec.ts";
 import {
-	claim,
+	bareRule,
 	classifyTokens,
-	judge,
+	claimerOf,
+	fallbackRule,
 	resolveFlags,
+	rootLevel,
+	selectsByPrefix,
+	settle,
+	verdict,
 	type Level,
-} from "./grammar.ts";
+} from "./matching.ts";
 
 /** What a supplier sees for the free-form slot being completed.
  *
@@ -75,10 +80,7 @@ type CompletionSupplier = (
  *
  * Filtering is the supplier's job: candidates pass through the helper
  * unfiltered, which only wraps them (quote, glyph, trailing space) — a
- * `--`-prefixed word is the one drop, unreachable as a positional. Suppliers
- * run per keystroke with requests serialized editor-side and no abort signal
- * reaching the callback, so stick to cheap, cached reads. A throwing supplier
- * counts as no candidates, and an empty candidate counts as no candidate. At
+ * `--`-prefixed word is the one drop, unreachable as a positional. At
  * a contested position a fallback's candidates join the branch selectors;
  * spec vocabulary is offered first and the union dedupes first-occurrence-
  * wins, so a word both a selector and a supplier own is offered once, in its
@@ -116,22 +118,22 @@ interface CompletionCandidate {
  * word-prefix glyph while it is still being typed), the `then` enum at the
  * closed verb slot, the owning rule's declared flags at any position, and
  * `--help` everywhere. A candidate is offered only when committing it keeps
- * the line routable — or leaves the token mid-word, where the completed token
- * routes once the user finishes it — so the popup never offers a line the
- * router can never accept. At a dead prefix (over-arity, an unrepairable
+ * the line routable, leaves it under its payload room (an arity error the
+ * next words repair), or leaves the token mid-word, where the completed
+ * token routes once the user finishes it — so the popup never offers a line
+ * the router can never accept. At a dead prefix (over-arity, an unrepairable
  * enum mismatch, an empty subject, a rejected committed flag token) nothing
  * is offered but `--help`.
  *
  * Free-form payload positions have no spec vocabulary: the optional supplier
- * map answers them, keyed by leaf-rule path. At every position the word
- * candidates — spec vocabulary first, then supplier candidates — precede the
- * run's declared flags, and `--help` closes the list; the union dedupes
- * first-occurrence-wins. Spec vocabulary is filtered by `startsWith` against
- * the partial token under the cursor (case-sensitive); supplier candidates
- * arrive pre-filtered and pass through untouched. A candidate containing
- * whitespace is emitted quoted; the trailing space is omitted only for the
- * two incomplete-token candidates. The returned callback is
- * promise-returning, which pi's `Awaitable` contract accepts, so it wires
+ * map answers them (see `CompletionSuppliers` for the supplier contract). At
+ * every position the word candidates — spec vocabulary first, then supplier
+ * candidates — precede the run's declared flags, and `--help` closes the
+ * list; the union dedupes first-occurrence-wins. Spec vocabulary is filtered
+ * by `startsWith` against the partial token under the cursor (case-sensitive).
+ * A candidate containing whitespace is emitted quoted; the trailing space is
+ * omitted only for the two incomplete-token candidates. The returned callback
+ * is promise-returning, which pi's `Awaitable` contract accepts, so it wires
  * directly onto `RegisteredCommand.getArgumentCompletions`.
  */
 export function argumentCompletions<C extends Command>(
@@ -147,7 +149,7 @@ export function argumentCompletions<C extends Command>(
 			committed.map((token) => token.text),
 		);
 		const candidates = await walkLevel(
-			{ root: command, command, path: "", addr: command.name },
+			rootLevel(command),
 			words,
 			flagTokens,
 			partialText(prefix, tail),
@@ -157,7 +159,7 @@ export function argumentCompletions<C extends Command>(
 	};
 }
 
-/** Walks the committed words down the levels with the grammar's claiming
+/** Walks the committed words down the levels with the shared claiming
  * semantics — declaration order, the first claim wins — and returns the
  * candidates for the position the partial token would fill. The partial
  * commits nothing, so every decision here reads the committed words alone;
@@ -173,68 +175,81 @@ async function walkLevel(
 	if (words[0] === undefined) {
 		return contestedCandidates(level, flagTokens, partial, suppliers);
 	}
-	for (const rule of level.command.rules) {
-		// Help is already retired: a committed `--help` token ended the walk
-		// before any level was entered, so `claim`'s help deferral never fires.
-		const payload = claim(rule, words, false);
-		if (payload === undefined) continue;
-		// A claimed rule owns the position; `sub` appears only on a words match
-		// (spec validation rejects it elsewhere), and a claimed words rule
-		// descends with the words after its selector.
-		if (rule.sub) {
-			return walkLevel(
-				{
-					root: level.root,
-					command: rule.sub,
-					path: joinRoute(level.path, rule.id),
-					addr: addressOf(rule, level.addr),
-				},
-				payload,
-				flagTokens,
-				partial,
-				suppliers,
-			);
-		}
-		return leafCandidates(level, rule, payload, flagTokens, partial, suppliers);
+	// Help is already retired: a committed `--help` token ended the walk
+	// before any level was entered, so `claim`'s help deferral never fires.
+	const settled = settle(level, words, false);
+	if (settled === undefined) {
+		// No selector matches the committed words and no fallback takes them:
+		// the level's epilogue answers unknown-input, and no continuation
+		// repairs it.
+		return helpOnly(partial);
 	}
-	// No selector matches the committed words and no fallback takes them: the
-	// level's epilogue answers unknown-input, and no continuation repairs it.
-	return helpOnly(partial);
+	if (settled.kind === "sub") {
+		return walkLevel(
+			settled.level,
+			settled.payload,
+			flagTokens,
+			partial,
+			suppliers,
+		);
+	}
+	return leafCandidates(
+		settled.level,
+		settled.rule,
+		settled.payload,
+		flagTokens,
+		partial,
+		suppliers,
+	);
+}
+
+/** Whether a candidate that hands `rule` the committed flags keeps the line
+ * routable: with no flags committed there is nothing to reject, and an
+ * absent claimer — a sub level with no bare rule — leaves the router's
+ * stop-here verdict `unknown-flag`, so nothing is live. */
+function flagsLive(
+	rule: Rule | undefined,
+	flagTokens: readonly string[],
+): boolean {
+	return (
+		flagTokens.length === 0 ||
+		(rule !== undefined && resolveFlags(rule, flagTokens).ok)
+	);
 }
 
 /** Candidates at a contested position — the level's first word, committed
  * empty here: every selector word in declaration order, a word-prefix glyph
  * while it is still being typed, the level's fallback supplier's candidates,
- * the bare rule's declared flags, and `--help` last. */
+ * the bare rule's declared flags, and `--help` last.
+ *
+ * Committed flags resolve where the committed words would run, so each
+ * candidate is gated by the rule that would claim it: a selector word by its
+ * own rule — the leaf itself, or, for a `sub`, the nested level's bare rule,
+ * whose verdict is what the router answers when the line stops there — the
+ * glyph and its subject slot by the glyph-selected rule, the fallback's
+ * candidates by the fallback, the bare rule's flag candidates by the bare
+ * rule. A candidate whose claimer rejects the committed flags is not
+ * offered: committing it would hand the router a dead line, and no
+ * continuation removes a committed token. Flags committed ahead of a
+ * selector can still revive one level deeper (a fallback there may accept
+ * them), but the intermediate line is dead and stays unoffered; with every
+ * source gated off, `--help` alone remains. */
 async function contestedCandidates(
 	level: Level,
 	flagTokens: string[],
 	partial: string,
 	suppliers: SupplierMap | undefined,
 ): Promise<CompletionCandidate[]> {
-	// Committed flags resolve where the committed words would run: the bare
-	// rule where one exists, else the epilogue's unknown-flag. A rejection is
-	// a dead prefix — no continuation removes a committed token — and the
-	// check precedes every candidate source, the glyph-selected slot
-	// included: a dead prefix completes nothing but `--help`.
-	const bare = level.command.rules.find((rule) => rule.match.kind === "bare");
-	if (flagTokens.length > 0) {
-		if (bare === undefined) return helpOnly(partial);
-		const resolved = resolveFlags(bare, flagTokens);
-		if (!resolved.ok) return helpOnly(partial);
-	}
 	// A word-prefix rule whose glyph the partial token has reached is
-	// selected — the router's own startsWith test already matches it — so the
-	// position is that rule's subject slot: the supplier sees the
-	// glyph-stripped partial (empty at the bare glyph) and its values re-add
-	// the glyph; a supplier-less rule completes nothing past it. A selector
-	// word starting with a sibling prefix is rejected at declaration
-	// (spec.ts), so no vocabulary can be masked by this early return.
+	// selected — `claim`'s own glyph test — so the position is that rule's
+	// subject slot: the supplier sees the glyph-stripped partial (empty at
+	// the bare glyph) and its values re-add the glyph; a supplier-less rule
+	// completes nothing past it. A selector word starting with a sibling
+	// prefix is rejected at declaration (spec.ts), so no vocabulary can be
+	// masked by this early return.
 	for (const rule of level.command.rules) {
-		if (
-			rule.match.kind === "word-prefix" &&
-			partial.startsWith(rule.match.prefix)
-		) {
+		if (selectsByPrefix(rule, partial)) {
+			if (!flagsLive(rule, flagTokens)) return helpOnly(partial);
 			return supplierCandidates(
 				suppliers,
 				joinRoute(level.path, rule.id),
@@ -247,12 +262,16 @@ async function contestedCandidates(
 	const candidates: CompletionCandidate[] = [];
 	for (const rule of level.command.rules) {
 		if (rule.match.kind === "words") {
-			if (rule.match.word.startsWith(partial)) {
+			if (
+				rule.match.word.startsWith(partial) &&
+				flagsLive(claimerOf(rule), flagTokens)
+			) {
 				candidates.push({ word: rule.match.word });
 			}
 		} else if (
 			rule.match.kind === "word-prefix" &&
-			rule.match.prefix.startsWith(partial)
+			rule.match.prefix.startsWith(partial) &&
+			flagsLive(rule, flagTokens)
 		) {
 			// The completed glyph is a candidate while the partial token is
 			// empty or still short of it, ending at the glyph with no trailing
@@ -262,10 +281,8 @@ async function contestedCandidates(
 	}
 	// The level's fallback supplies the position beside the selectors, before
 	// the spec vocabulary's flags: the words join the word candidates.
-	const fallback = level.command.rules.find(
-		(rule) => rule.match.kind === "fallback",
-	);
-	if (fallback !== undefined) {
+	const fallback = fallbackRule(level.command);
+	if (fallback !== undefined && flagsLive(fallback, flagTokens)) {
 		candidates.push(
 			...(await supplierCandidates(
 				suppliers,
@@ -275,7 +292,8 @@ async function contestedCandidates(
 			)),
 		);
 	}
-	if (bare !== undefined) {
+	const bare = bareRule(level.command);
+	if (bare !== undefined && flagsLive(bare, flagTokens)) {
 		for (const candidate of ruleFlagCandidates(bare.flags)) {
 			if (candidate.word.startsWith(partial)) candidates.push(candidate);
 		}
@@ -286,9 +304,10 @@ async function contestedCandidates(
 
 /** Candidates at a rule the committed words own: the `then` enum at the
  * closed verb slot, the rule's declared flags at any position, and
- * `--help`. The positional verdict comes from `judge`: a dead state offers
- * `--help` alone, a pending one stays live — the missing or replacement
- * word can still be typed. */
+ * `--help`. The run-a-rule verdict comes from `verdict` — the same judgment
+ * the router applies, in the same order: a dead state offers `--help`
+ * alone, a pending one stays live — the missing or replacement word can
+ * still be typed. */
 async function leafCandidates(
 	level: Level,
 	rule: Rule,
@@ -297,23 +316,28 @@ async function leafCandidates(
 	partial: string,
 	suppliers: SupplierMap | undefined,
 ): Promise<CompletionCandidate[]> {
-	const judged = judge(rule, payload);
-	if (judged.kind === "dead") return helpOnly(partial);
-	const resolved = resolveFlags(rule, flagTokens);
-	if (!resolved.ok) return helpOnly(partial);
+	const verdicted = verdict(rule, payload, flagTokens);
+	if (verdicted.kind === "dead") return helpOnly(partial);
+	// A pending state is live only while its committed flags resolve: the
+	// missing slot is still typeable, but no continuation removes a committed
+	// token, so a rejected flag dooms the line. The router renders the pending
+	// error before flags — a rendering order, not a liveness one.
+	if (verdicted.kind === "pending" && !flagsLive(rule, flagTokens)) {
+		return helpOnly(partial);
+	}
 
 	const candidates: CompletionCandidate[] = [];
-	const maxPositional = rule.maxPositional ?? 0;
+	const maxPositional = positionalRoom(rule);
 	const position = payload.length;
 	if (position < maxPositional) {
 		if (
 			rule.then &&
-			judged.slotAt !== undefined &&
-			position === judged.slotAt
+			verdicted.slotAt !== undefined &&
+			position === verdicted.slotAt
 		) {
 			// The closed verb slot: the enum words not already committed.
 			for (const word of rule.then.enum) {
-				if (!judged.args.includes(word) && word.startsWith(partial)) {
+				if (!verdicted.args.includes(word) && word.startsWith(partial)) {
 					candidates.push({ word });
 				}
 			}
@@ -326,8 +350,8 @@ async function leafCandidates(
 					joinRoute(level.path, rule.id),
 					partial,
 					{
-						position: judged.args.length,
-						words: judged.args,
+						position: verdicted.args.length,
+						words: verdicted.args,
 						flags: flagTokens,
 					},
 				)),
@@ -362,13 +386,10 @@ function helpOnly(partial: string): CompletionCandidate[] {
 	return "--help".startsWith(partial) ? [{ word: "--help" }] : [];
 }
 
-/** Consults one supplier by leaf-rule path. A missing supplier, a throw, and
- * an empty candidate all count as no candidates; the survivors pass through
- * unfiltered — filtering is the vocabulary owner's job — except that a
- * `--`-prefixed candidate is dropped: the grammar classifies any `--` token
- * as a flag, so a positional starting with `--` could never route. The glyph
- * is re-added in front first (the word-prefix rule's subject token), so a
- * subject value like `--quartz` survives as the addressable `+--quartz`. */
+/** Consults one supplier by leaf-rule path — the supplier contract (throw,
+ * empty, filtering) lives on `CompletionSuppliers` — re-adding the word-prefix
+ * glyph in front first (the rule's subject token), so a subject value like
+ * `--quartz` survives as the addressable `+--quartz`. */
 async function supplierCandidates(
 	suppliers: SupplierMap | undefined,
 	path: string,
@@ -393,14 +414,14 @@ async function supplierCandidates(
 	}
 }
 
-/** The logical text under the cursor: the partial token with any opening
- * quote stripped and its escapes unescaped, so a filter sees the text the
- * user is typing. */
+/** The logical text under the cursor, so a filter sees the text the user is
+ * typing: an unquoted partial arrives decoded from the lexer, while an open
+ * quote leaves the tail region raw — the opening quote is stripped and its
+ * escapes unescaped. */
 function partialText(prefix: string, tail: ScanTail): string {
 	if (tail.kind !== "partial") return "";
-	const raw = prefix.slice(tail.start);
-	if (tail.quote === null) return raw;
-	return unescape(raw.slice(1), tail.quote);
+	if (tail.quote === null) return tail.text;
+	return unescape(prefix.slice(tail.start + 1), tail.quote);
 }
 
 /** Assembles each candidate into the value pi splices over the whole prefix,
@@ -450,7 +471,7 @@ export function completionValue(
 	prefix: string,
 	candidate: string,
 	boundary: ScanTail,
-	openEnded = false,
+	openEnded: boolean,
 ): string {
 	const suffix = openEnded ? "" : " ";
 	if (boundary.kind === "partial") {

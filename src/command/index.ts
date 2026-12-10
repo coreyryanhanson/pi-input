@@ -16,13 +16,13 @@
  *
  * The implementation lives in six internal modules, wired here:
  * `spec.ts` (types, validation, spec-derived text), `parse.ts` (the tokenizer
- * and scan), `grammar.ts` (the claim and positional grammar dispatch and
- * completion share), `router.ts` (routing), `completions-walk.ts` (the
- * argument completer and completion value assembly), and `help.ts`
- * (renderers). The public API is exactly the re-exports below.
+ * and scan), `matching.ts` (the claim and positional semantics dispatch and
+ * completion share), `router.ts` (routing), `completions.ts` (the argument
+ * completer and completion value assembly), and `help.ts` (renderers). The
+ * public API is exactly the re-exports below.
  */
 
-export { defineCommand, reservedLiterals } from "./spec.ts";
+export { defineCommand, defineGroup, reservedLiterals } from "./spec.ts";
 export type {
 	Command,
 	CommandPaths,
@@ -31,13 +31,13 @@ export type {
 	Group,
 	Handler,
 	Handlers,
+	Match,
 	Route,
 	Rule,
+	RuleFlags,
+	RuleThen,
 } from "./spec.ts";
 export { route } from "./router.ts";
-export { argumentCompletions } from "./completions-walk.ts";
-export type {
-	CompletionSlot,
-	CompletionSuppliers,
-} from "./completions-walk.ts";
+export { argumentCompletions } from "./completions.ts";
+export type { CompletionSlot, CompletionSuppliers } from "./completions.ts";
 export { describe, helpText, menuLines, pointer, usageLine } from "./help.ts";

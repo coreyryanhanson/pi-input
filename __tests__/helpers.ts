@@ -10,8 +10,9 @@ import {
 	type Command,
 	type CompletionSuppliers,
 	type Group,
-} from "../src/command.ts";
-import { tokenize } from "../src/parse.ts";
+} from "../src/command/index.ts";
+import { tokenize } from "../src/command/parse.ts";
+import { joinAddr } from "../src/command/spec.ts";
 import { expect } from "vitest";
 
 /** The completed lines one callback call yields; null flattens to []. */
@@ -75,11 +76,42 @@ function glyphSeeds(group: Group): string[] {
 	return [...seeds];
 }
 
-/** The liveness sweep: from the empty prefix and every glyph state, walk the
- * whole-word candidates the walker offers, asserting for each that route
- * over the completed line is live — run, help, or under-arity arity — never
- * a dead-prefix outcome, so no popup can offer a line the router can never
- * accept. Candidates ending mid-token (the glyph, `--name=`) commit nothing
+/** The committed-flag states a whole-word walk from the empty prefix cannot
+ * reach: a rule's flags are offered as candidates only where that rule is
+ * already claimed — its own leaf position, or its level's bare rule — so a
+ * non-bare rule's flag committed ahead of its selector exists only as a
+ * seed. Each seed commits one flag token (trailing space) at the rule's
+ * level: the contested state whose verdict is the claimer's resolution. */
+function flagSeeds(command: Command): string[] {
+	const seeds = new Set<string>();
+	const walk = (group: Group, address: string): void => {
+		for (const rule of group.rules) {
+			if (rule.flags !== undefined) {
+				const tokens = [
+					...(rule.flags.known ?? []).map((name) => `--${name}`),
+					...(rule.flags.values ?? []).map((name) => `--${name}=`),
+				];
+				for (const token of tokens) {
+					seeds.add(address === "" ? `${token} ` : `${address} ${token} `);
+				}
+			}
+			if (rule.sub) {
+				// A `sub` recurses only under a words match (validated), so the
+				// selector head is the match's word.
+				const word = rule.match.kind === "words" ? rule.match.word : "";
+				walk(rule.sub, joinAddr(address, word));
+			}
+		}
+	};
+	walk(command, "");
+	return [...seeds];
+}
+
+/** The liveness sweep: from the empty prefix, every glyph state, and every
+ * committed-flag state, walk the whole-word candidates the walker offers,
+ * asserting for each that route over the completed line is live — run, help,
+ * or under-arity arity — never a dead-prefix outcome, so no popup can offer
+ * a line the router can never accept. Candidates ending mid-token (the glyph, `--name=`) commit nothing
  * and stay out of the walk. Mid-word states beyond the glyphs add no lines:
  * spec vocabulary filters monotonically by `startsWith`, and the suppliers
  * handed in filter the same way. Returns the visited lines so the caller can
@@ -90,7 +122,11 @@ export async function sweepLiveness<C extends Command>(
 ): Promise<ReadonlySet<string>> {
 	const complete = argumentCompletions(command, suppliers);
 	const failures: string[] = [];
-	const visited = new Set<string>(["", ...glyphSeeds(command)]);
+	const visited = new Set<string>([
+		"",
+		...glyphSeeds(command),
+		...flagSeeds(command),
+	]);
 	const queue = [...visited];
 	while (queue.length > 0) {
 		const prefix = queue.shift() as string;

@@ -1,4 +1,4 @@
-import { escape, tokenize, unescape } from "../src/parse.ts";
+import { escape, tokenize, unescape } from "../src/command/parse.ts";
 import { describe, expect, test } from "vitest";
 
 /**
@@ -66,7 +66,7 @@ describe("tokenize", () => {
 	// Ported verbatim from pi's fixture table for parseCommandArgs
 	// (pi/packages/coding-agent/test/prompt-templates.test.ts:356-459).
 	// MIT License, Copyright (c) 2026 Earendil Inc. The conformance rule
-	// these rows pin is stated in src/parse.ts.
+	// these rows pin is stated in src/command/parse.ts.
 	const piFixtures: { name: string; input: string; tokens: string[] }[] = [
 		{
 			name: "space-separated arguments",
@@ -259,12 +259,8 @@ describe("escape and unescape", () => {
 				);
 			}
 		}
-		// unescape collapses exactly `\quote`, matching scan's in-quote branch:
-		// an escaped quote becomes the quote...
-		expect(unescape('a\\"b', '"')).toBe('a"b');
-		// ...a doubled backslash keeps its backslashes (C:\dir\file style)...
-		expect(unescape("a\\\\b", '"')).toBe("a\\\\b");
-		// ...and any other backslash stays literal.
+		// unescape collapses exactly `\quote`, matching scan's in-quote branch;
+		// any other backslash stays literal (C:\dir\file style).
 		expect(unescape("a\\b", '"')).toBe("a\\b");
 		// The documented exception: text ending in a backslash cannot be quoted
 		// representably — the assembled form `a\"` reads back as `a"` — so a

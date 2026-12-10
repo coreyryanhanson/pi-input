@@ -3,9 +3,9 @@
  *
  * Conformance rule: `tokenize(raw)` deep-equals pi's `parseCommandArgs(raw)`
  * (`pi/packages/coding-agent/src/core/prompt-templates.ts`) for every input.
- * The grammar is pinned by the fixture table in `__tests__/parse.test.ts`; pi
- * itself is not a dependency and its exports map blocks deep imports, so
- * parity is verified out-of-band rather than in CI.
+ * pi itself is not a dependency and its exports map blocks deep imports, so
+ * parity is pinned in CI by the frozen port of pi's tokenizer and the
+ * generated corpus in `__tests__/parse.test.ts`.
  *
  * `scan` is the same lexer with spans and tail state: the completion walker
  * reads the committed tokens and the raw tail — the token under the cursor
@@ -14,14 +14,12 @@
  * pair below; everything that assembles or filters quoted text consumes it.
  */
 
-/** One lexed token: the logical text plus the raw span it was read from.
- * `start` is the raw offset of the token's first character — an opening quote
- * for a quoted token — and `end` one past its last; `text` is the dequoted
- * text, so a quoted token's span is wider than its text. A token recovered
- * from an unterminated quote keeps the quote character in its text. */
-export interface SpanToken {
+/** One lexed token: the dequoted logical text plus `end`, one past the
+ * token's last raw character — an opening quote counts, so a quoted token's
+ * span is wider than its text. A token recovered from an unterminated quote
+ * keeps the quote character in its text. */
+interface SpanToken {
 	text: string;
-	start: number;
 	end: number;
 }
 
@@ -35,13 +33,18 @@ export interface SpanToken {
  * - `partial` — mid-token: the token from raw offset `start` on is still
  *   being typed. `quote` is the open quote character when the partial began
  *   with one and that quote is still open — an unterminated tail is one
- *   partial token beginning at its opening quote — and `null` when the
- *   partial is unquoted.
+ *   partial token beginning at its opening quote. Once the token's own
+ *   decode is in hand — its quote closed, later characters literal — `quote`
+ *   is `null` and `text` carries the lexer's decode of the token in progress
+ *   (in-quote regions concatenated, quote characters dropped, escapes
+ *   resolved): the logical text a filter should see, derivable no other way
+ *   when the raw region holds a closed quote.
  */
 export type ScanTail =
 	| { kind: "whitespace" }
 	| { kind: "closed-quote" }
-	| { kind: "partial"; start: number; quote: string | null };
+	| { kind: "partial"; start: number; quote: null; text: string }
+	| { kind: "partial"; start: number; quote: string };
 
 export interface Scan {
 	/** The tokens before the partial tail — the committed prefix. At a
@@ -58,17 +61,9 @@ export interface Scan {
 
 /**
  * Lex a raw argument string into spanned tokens plus the tail state at the
- * raw end.
- *
- * Whitespace delimits tokens; `"…"` and `'…'` quoting makes inner whitespace
- * significant; a backslash immediately before the enclosing quote character
- * escapes that quote, and every other backslash, inside or outside quotes, is
- * literal. Quotes open only at token start, so `it's` stays whole.
- * Unterminated quotes recover: the quote becomes literal text and the space
- * still splits, and the re-read can itself push tokens, open a further quote
- * and recover again. Because quotes never open mid-token, a value cannot be
- * quoted — a token starting with `--` is always a flag token, never a
- * positional (`--code="a b"` yields the value `"a` plus a stray `b"`).
+ * raw end. The grammar — quoting, escaping, the recovery of unterminated
+ * quotes — is documented in README §Tokenizer and pinned by the fixture
+ * table in `parse.test.ts`.
  */
 export function scan(raw: string): Scan {
 	const tokens: SpanToken[] = [];
@@ -78,7 +73,8 @@ export function scan(raw: string): Scan {
 	let inQuote: string | null = null;
 	// Where the open quote started, so an unclosed quote can be re-read as literal text
 	let quoteStart = 0;
-	// Where the token in progress began, so tokens carry raw spans
+	// Where the token in progress began, so an unquoted partial tail can
+	// report the token's raw start
 	let tokenStart = 0;
 	// Whether the character just consumed closed a quote, so the tail tells a
 	// completed quoted token from one still being typed
@@ -114,7 +110,7 @@ export function scan(raw: string): Scan {
 			hasToken = true;
 		} else if (/\s/.test(char)) {
 			if (hasToken) {
-				tokens.push({ text: current, start: tokenStart, end: i });
+				tokens.push({ text: current, end: i });
 				current = "";
 				hasToken = false;
 			}
@@ -138,7 +134,7 @@ export function scan(raw: string): Scan {
 	}
 
 	if (hasToken) {
-		tokens.push({ text: current, start: tokenStart, end: raw.length });
+		tokens.push({ text: current, end: raw.length });
 	}
 
 	let tail: ScanTail;
@@ -154,7 +150,8 @@ export function scan(raw: string): Scan {
 		tail = { kind: "closed-quote" };
 		committed = tokens;
 	} else {
-		tail = { kind: "partial", start: tokenStart, quote: null };
+		// `current` is the in-progress token's decode as the loop built it — carry it, don't re-derive.
+		tail = { kind: "partial", start: tokenStart, quote: null, text: current };
 		committed = tokens.slice(0, -1);
 	}
 
@@ -174,17 +171,7 @@ export function escape(text: string, quote: string): string {
  * and leaves every other backslash literal, matching `scan`'s in-quote
  * branch. */
 export function unescape(text: string, quote: string): string {
-	let out = "";
-	for (let i = 0; i < text.length; i++) {
-		const char = text[i] as string;
-		if (char === "\\" && text[i + 1] === quote) {
-			out += quote;
-			i++;
-		} else {
-			out += char;
-		}
-	}
-	return out;
+	return text.replaceAll(`\\${quote}`, quote);
 }
 
 /** Split a raw command string into the dequoted texts of the tokens `scan`

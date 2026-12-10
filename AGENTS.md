@@ -11,10 +11,9 @@ lands in the next minor. The full design and migration plan live in
 
 The package's seam is **user input**: everything that turns what the user typed
 or selected into structured data a handler can act on — tokenizing, dispatch,
-help, pickers. Input-side interpretation is in seam, including matching mistyped
-input against spec-declared literals (the "did you mean" matcher). Output-side
-rendering is admitted only as a deterministic default generalized from the spec,
-under the same admission bar — never bespoke prose.
+help, pickers. Input-side interpretation is in seam. Output-side rendering is
+admitted only as a deterministic default generalized from the spec, under the
+same admission bar — never bespoke prose.
 
 ## Rules
 

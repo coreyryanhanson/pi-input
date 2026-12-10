@@ -90,14 +90,18 @@ function menuLinesAt(group: Group, address: string): string[] {
  * rule, renders that rule's block instead: its `args` grammar, flags and
  * `details`. */
 export function helpText(command: Command, path?: string): string {
-	const { level, address, rule } = resolve(command, path);
-	const lines: string[] = [usageLine(command, path)];
+	const { level, address, form, rule } = resolve(command, path);
+	const lines: string[] = [`Usage: /${form}`];
 	if (rule) {
 		if (rule.details !== undefined && rule.details.length > 0) {
 			lines.push("", ...rule.details);
 		}
-		if (rule.flags !== undefined)
-			lines.push("", `Flags: ${flagSummary(rule.flags)}`);
+		if (rule.flags !== undefined) {
+			const summary = flagSummary(rule.flags);
+			// `flags: {}` is a legal declaration; an empty summary would render a
+			// bare "Flags: " line.
+			if (summary !== "") lines.push("", `Flags: ${summary}`);
+		}
 		return lines.join("\n");
 	}
 	const menu = menuLinesAt(level, address);

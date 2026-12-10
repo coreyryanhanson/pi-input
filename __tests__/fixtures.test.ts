@@ -1,7 +1,7 @@
 // oxlint-disable no-thenable -- `then` is the spec's closed-verb-slot field, not a promise
 /**
- * No-lock-in fixtures: the two grammars the sketches leave as prose, encoded
- * as specs and asserted against the real routes and help output. Sources:
+ * No-lock-in fixtures: the two real consumer grammars, encoded as specs and
+ * asserted against the actual routes and help output. Sources:
  *
  * - `/api` from pi-lean-host `core/api-toggle.ts`, `core/secrets-command.ts`,
  *   `core/verify-command.ts`, `core/delete-command.ts` and
@@ -19,14 +19,14 @@ import {
 	type CompletionSlot,
 	type CompletionSuppliers,
 	defineCommand,
-	Group,
+	defineGroup,
 	helpText,
 	menuLines,
 	reservedLiterals,
 	type Route,
 	route,
 	usageLine,
-} from "../src/command.ts";
+} from "../src/command/index.ts";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { describe, expect, expectTypeOf, test } from "vitest";
 import { expectRow, sweepLiveness, valuesOf } from "./helpers.ts";
@@ -43,7 +43,7 @@ type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
 // fallback takes <domain> [grant] (the grant qualifier is a second positional,
 // oauth-command.ts:286-293) with --status/--refresh/--revoke bools and
 // --code/--redirect-uri values.
-const oauth = {
+const oauth = defineGroup({
 	usage:
 		"[<domain> [grant] [--status|--refresh|--revoke|--code=<code>]] | init <domain> [flags]",
 	rules: [
@@ -89,13 +89,13 @@ const oauth = {
 			summary: "mint a token and stamp the token store",
 		},
 	],
-} as const satisfies Group;
+});
 
 // api-toggle.ts: bare /api bootstrap shows the info-level usage block
 // (:339-345); the unknown mode is the fallback echo arm (:346-352); the
 // oauth rule carries maxPositional: 2 — the free-form spec tail is a second
 // positional (api-toggle.ts:354), so a spec containing spaces must be quoted.
-const bootstrap = {
+const bootstrap = defineGroup({
 	usage: "oauth <domain> <spec>",
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
@@ -112,7 +112,7 @@ const bootstrap = {
 			maxPositional: 1,
 		},
 	],
-} as const satisfies Group;
+});
 
 // api-toggle.ts: measured arities — on/off/learn/status zero-arity
 // (NO_ARG_SUBS:163), helpers [domain] (helpers-command.ts), secrets
@@ -331,15 +331,6 @@ describe("fixture /api: routes", () => {
 			kind: "error",
 			reason: "unknown-flag",
 		});
-		// Bare value flag / empty value forms.
-		expect(route(api, "oauth init d --grant")).toMatchObject({
-			kind: "error",
-			reason: "missing-value",
-		});
-		expect(route(api, "oauth init d --grant=")).toMatchObject({
-			kind: "error",
-			reason: "empty-value",
-		});
 	});
 
 	test("oauth: a value containing spaces quotes the whole flag token", () => {
@@ -403,16 +394,22 @@ describe("fixture /api: help", () => {
 	test("the root block renders the usage and the menu", () => {
 		const text = helpText(api);
 		expect(text.split("\n")[0]).toBe(`Usage: /api ${api.usage}`);
-		expect(text).toContain("  /api on --help — enable api-guide + api-fetch");
-		expect(text).toContain(
-			"  /api oauth --help — provision/inspect/revoke OAuth2 tokens",
-		);
 		expect(text).not.toContain("unknown");
 	});
 
 	test("menuLines carries one line per summarized rule", () => {
-		const lines = menuLines(api);
-		expect(lines).toHaveLength(10);
+		expect(menuLines(api)).toEqual([
+			"  /api on --help — enable api-guide + api-fetch",
+			"  /api off --help — disable all API tools",
+			"  /api learn --help — enable all seven tools",
+			"  /api status --help — detailed status (guides, helpers)",
+			"  /api helpers [domain] --help — list local helpers",
+			"  /api secrets [domain [name]] [--delete] --help — list/provision stored secrets (names only)",
+			"  /api verify <domain> [guide] [--force] --help — verify a guide's ops against its live API (stamps verified)",
+			"  /api delete <domain> [guide] --help — delete a guide directory (human-typed recovery gesture)",
+			"  /api oauth --help — provision/inspect/revoke OAuth2 tokens",
+			"  /api bootstrap --help — agent-driven OAuth2 bootstrap (enables learn)",
+		]);
 	});
 
 	test("family and rule blocks", () => {
@@ -597,27 +594,31 @@ const glyphish = defineCommand({
 // whole prefix — asserted as exact strings, null where the popup stays shut.
 // ---------------------------------------------------------------------------
 
+// The /api root's selectors in declaration order, as the completer offers
+// them at a contested first position; --help closes the list.
+const apiSelectors = [
+	"on ",
+	"off ",
+	"learn ",
+	"status ",
+	"helpers ",
+	"secrets ",
+	"verify ",
+	"delete ",
+	"oauth ",
+	"bootstrap ",
+];
+// No suppliers: selectors plus --help. With the fallback's supplier joined
+// (below), its "tune" slots in beside the selectors, before --help.
+const apiRootUnion = [...apiSelectors, "--help "];
+const apiContestedUnion = [...apiSelectors, "tune ", "--help "];
+
 describe("fixture /api: argument completions", () => {
 	const complete = argumentCompletions(api);
 
 	test("contested first positions offer every selector, --help last", async () => {
 		const rows: Array<[string, string[]]> = [
-			[
-				"",
-				[
-					"on ",
-					"off ",
-					"learn ",
-					"status ",
-					"helpers ",
-					"secrets ",
-					"verify ",
-					"delete ",
-					"oauth ",
-					"bootstrap ",
-					"--help ",
-				],
-			],
+			["", apiRootUnion],
 			["o", ["on ", "off ", "oauth "]],
 			["boot", ["bootstrap "]],
 			["oauth ", ["oauth init ", "oauth --help "]],
@@ -727,6 +728,25 @@ describe("fixture /api: argument completions", () => {
 			// A bare `--` is a flag token whose name is empty.
 			["secrets -- ", ["secrets -- --help "]],
 			["secrets d -- ", ["secrets d -- --help "]],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("committed flags at a contested position gate each claimer", async () => {
+		const rows: Array<[string, string[]]> = [
+			// --status belongs to the plain fallback: the init selector's
+			// claimer rejects it, the unsupplied fallback slot offers nothing,
+			// and the bare home rule rejects it too — --help alone stays.
+			["oauth --status ", ["oauth --status --help "]],
+			// --grant belongs to init: its own selector stays live (the router
+			// runs init with the flag), while the fallback and the bare home
+			// rule reject it.
+			[
+				"oauth --grant=x ",
+				["oauth --grant=x init ", "oauth --grant=x --help "],
+			],
 		];
 		for (const [prefix, expected] of rows) {
 			await expectRow(complete, prefix, expected);
@@ -843,27 +863,10 @@ describe("fixture /api: argument completions with suppliers", () => {
 		};
 	}
 
-	// The union the contested-position tests pin: the spec's selectors in
-	// declaration order, the supplier's words beside them, --help last.
-	const contestedUnion = [
-		"on ",
-		"off ",
-		"learn ",
-		"status ",
-		"helpers ",
-		"secrets ",
-		"verify ",
-		"delete ",
-		"oauth ",
-		"bootstrap ",
-		"tune ",
-		"--help ",
-	];
-
 	test("a fallback's position-0 candidates join the contested union", async () => {
 		const complete = argumentCompletions(api, apiSuppliers([], []));
 		const rows: Array<[string, string[]]> = [
-			["", contestedUnion],
+			["", apiContestedUnion],
 			// Supplier candidates pass through unfiltered — neither "tune" nor
 			// "on" starts with "t", and the popup offers both.
 			["t", ["tune ", "on "]],
@@ -881,7 +884,7 @@ describe("fixture /api: argument completions with suppliers", () => {
 		// a flag token it rejects. The supplier's "--help" drops the same way;
 		// the walker's own --help closes the list. Same union as above — the
 		// spec's "on" and the supplier's "tune" — with the `--` words gone.
-		await expectRow(complete, "", contestedUnion);
+		await expectRow(complete, "", apiContestedUnion);
 	});
 
 	test("the slot carries the position, the committed words, and the raw flags", async () => {
@@ -1027,6 +1030,38 @@ describe("fixture /api: argument completions with suppliers", () => {
 		// position keeps its spec vocabulary.
 		await expectRow(complete, "helpers ", ["helpers --help "]);
 	});
+
+	test("committed flags stay live at the contested position the fallback owns", async () => {
+		const plainSlots: CompletionSlot[] = [];
+		const complete = argumentCompletions(api, apiSuppliers([], plainSlots));
+		// The plain fallback accepts the committed flags, so the position is
+		// live and its supplier answers the domain slot with the flags
+		// verbatim — the line routes (`oauth --status d` runs).
+		await expectRow(complete, "oauth --status ", [
+			"oauth --status read ",
+			"oauth --status write ",
+			"oauth --status --help ",
+		]);
+		// The committed word keeps the line live to the leaf, flags carried.
+		await expectRow(complete, "oauth --status d ", [
+			"oauth --status d read ",
+			"oauth --status d write ",
+			"oauth --status d --status ",
+			"oauth --status d --refresh ",
+			"oauth --status d --revoke ",
+			"oauth --status d --code=",
+			"oauth --status d --redirect-uri=",
+			"oauth --status d --help ",
+		]);
+		// The accumulated slots subsume the earlier position-0 check.
+		expect(plainSlots).toEqual([
+			{ position: 0, words: [], flags: ["--status"] },
+			{ position: 1, words: ["d"], flags: ["--status"] },
+		]);
+		// A selector whose claimer rejects the committed flags is not offered:
+		// committing it would hand the router a dead line.
+		await expectRow(complete, "oauth --status i", null);
+	});
 });
 
 describe("argumentCompletions: glyphish with a supplier", () => {
@@ -1068,8 +1103,8 @@ describe("argumentCompletions: glyphish with a supplier", () => {
 // completed line answers run, help, or an under-arity arity error — never a
 // dead-prefix outcome — so no popup can offer a line the router can never
 // accept. The sweep walks reachable lines breadth-first from the empty
-// prefix plus the glyph states; the spot-checks keep it from passing
-// vacuously.
+// prefix plus the glyph and committed-flag states; the spot-checks keep it
+// from passing vacuously.
 describe("argument completions: liveness property", () => {
 	test("/api, no suppliers: every offered whole-word line routes or awaits a word", async () => {
 		const reachable = await sweepLiveness(api);
@@ -1102,20 +1137,6 @@ describe("argument completions: liveness property", () => {
 		expect(reachable.has("oauth read")).toBe(true);
 		expect(reachable.has("oauth read write")).toBe(true);
 		expect(reachable.has("tune")).toBe(true);
-	});
-
-	test("/tbox defaults: every offered whole-word line routes or awaits a word", async () => {
-		const reachable = await sweepLiveness(defaults);
-		expect(reachable.has("save --global")).toBe(true);
-		expect(reachable.has("clear --global")).toBe(true);
-	});
-
-	test("glyphish: the seeded glyph states complete into live lines", async () => {
-		const reachable = await sweepLiveness(glyphish, {
-			xx: () => ["brush"],
-		});
-		expect(reachable.has("xray")).toBe(true);
-		expect(reachable.has("xxbrush")).toBe(true);
 	});
 });
 

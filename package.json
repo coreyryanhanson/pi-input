@@ -29,7 +29,7 @@
 		"fmt:json": "prettier --write \"**/*.{json,jsonc,yml,yaml}\""
 	},
 	"exports": {
-		"./command": "./src/command.ts"
+		"./command": "./src/command/index.ts"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-tui": "*"

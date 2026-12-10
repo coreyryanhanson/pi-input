@@ -1,11 +1,11 @@
 /**
- * The command spec: the declarative types, `defineCommand` validation, and
- * the spec-derived text helpers (typed address, grammar form, route path)
+ * The command spec: the declarative types, declaration-time validation
+ * (`defineCommand`, `defineGroup`), and the spec-derived text helpers (typed address, grammar form, route path)
  * every consumer of the spec — router, completer, renderers — shares.
  */
-/** How a rule claims the words remaining at its level. */
 
-type Match =
+/** How a rule claims the words remaining at its level. */
+export type Match =
 	| { kind: "words"; word: string }
 	| { kind: "word-prefix"; prefix: string }
 	| { kind: "fallback" }
@@ -78,7 +78,9 @@ export type ErrorReason =
 
 /** Run routes carry the leaf path; error routes carry the route-form path of
  * the level that rejected the input (`""` at the command root), so callers
- * overriding the wording can rebuild the pointer and branch per family. */
+ * overriding the wording can rebuild the pointer and branch per family, and
+ * the rejecting rule's grammar form, so they can rebuild the usage sentence
+ * too. */
 export type Route<Path = string> =
 	| { kind: "run"; path: Path; args: string[]; flags: Flags }
 	| { kind: "help"; message: string; level: "info" }
@@ -86,6 +88,9 @@ export type Route<Path = string> =
 			kind: "error";
 			path: string;
 			reason: ErrorReason;
+			/** The grammar form of the rule that rejected the input, or of the
+			 * rejecting level for `unknown-input` and `unknown-flag`. */
+			form: string;
 			message: string;
 			level: "error";
 	  };
@@ -94,6 +99,19 @@ export type Handler<Ctx, Path = string> = (
 	ctx: Ctx,
 	input: { path: Path; args: string[]; flags: Flags },
 ) => Promise<void>;
+
+/** Whether a rule's first positional is a subject: declared with
+ * `subject: true`, or inherent to a word-prefix rule, whose stripped glyph
+ * word is the subject the slot follows. Validation and judgment must agree
+ * on this. */
+export function isSubjectShaped(rule: Rule): boolean {
+	return rule.subject === true || rule.match.kind === "word-prefix";
+}
+
+/** How many payload words the rule accepts beyond its selector word. */
+export function positionalRoom(rule: Rule): number {
+	return rule.maxPositional ?? 0;
+}
 
 // ---------------------------------------------------------------------------
 // defineCommand: path-union derivation + spec validation
@@ -135,24 +153,27 @@ export type Handlers<C extends Command, Ctx> = Record<
  * Declare a command spec. Returns the spec unchanged, with the leaf-rule path
  * union available as `CommandPaths<typeof spec>`; a missing or extra handler
  * is a type error at every level. Also asserts, at every level, the structural
- * invariants routing and the path derivation rely on: sibling rule ids are
- * unique and shaped for path joining, `words`/`word-prefix` matches are
- * non-empty, a `fallback` is declared last and unique per level, `bare` is
- * unique per level, selector words are unique per level and never start with
- * a sibling word-prefix's prefix or with `--` (flag territory), `sub` appears
- * only on a `words` match, a `word-prefix` rule's `args` begins with its
- * prefix, payload room is sufficient for the rule's `then` slot — a
- * subject-shaped rule (`subject: true`, or a word-prefix whose stripped word
- * is the subject) takes exactly the subject and the enum word — and every
- * declared field is one the rule's shape reads (`then` requires `args` and a
- * non-empty `enum`; `subject` requires `then`). A violation throws at
- * declaration time — a spec the router cannot honor would otherwise surface
- * as a dead rule, an unreachable handler, a crash in the help path, or a
- * field silently ignored at run time.
+ * invariants routing and the path derivation rely on — a violation throws at
+ * declaration time with a message naming the offending rule, since a spec the
+ * router cannot honor would otherwise surface as a dead rule, an unreachable
+ * handler, a crash in the help path, or a field silently ignored at run time.
  */
 export function defineCommand<const C extends Command>(spec: C): C {
 	assertSpec(spec, spec.name);
 	return spec;
+}
+
+/**
+ * Declare a sub-group (`sub: defineGroup({ ... })`). The const type parameter
+ * preserves the literal rule ids and match kinds the path derivation
+ * (`CommandPaths`, `Handlers`) is computed from — a group declared as a plain
+ * const or annotated `: Group` widens them to `string` and silently loses the
+ * path-type guarantee. The group carries no `name`, so assertion violations
+ * report under the generic `(group)` label until a carrying rule attaches it.
+ */
+export function defineGroup<const G extends Group>(group: G): G {
+	assertSpec(group, "group");
+	return group;
 }
 
 /** The three rule roles validation distinguishes; every role-specific
@@ -171,8 +192,8 @@ function roleOf(rule: Rule): RuleRole {
  * system cannot see the role (and a misspelled field name escapes it
  * entirely), so the declared keys are checked at run time. */
 const RULE_KEYS = {
-	sub: new Set(["id", "match", "args", "summary", "sub"]),
-	bare: new Set(["id", "match", "args", "summary", "details", "flags"]),
+	sub: new Set(["id", "match", "summary", "sub"]),
+	bare: new Set(["id", "match", "summary", "details", "flags"]),
 	leaf: new Set([
 		"id",
 		"match",
@@ -186,28 +207,30 @@ const RULE_KEYS = {
 	]),
 } satisfies Record<RuleRole, ReadonlySet<string>>;
 
-function readableKeys(rule: Rule): ReadonlySet<string> {
-	return RULE_KEYS[roleOf(rule)];
-}
-
 function assertSpec(group: Group, rootName: string, path = ""): void {
 	const ids = new Set<string>();
 	const selectors = new Map<string, string>();
 	const prefixes: { prefix: string; id: string }[] = [];
 	let fallbackId: string | undefined;
 	let bareId: string | undefined;
+	// Violation messages name the rule's route path, so a nested failure points
+	// at the family the broken rule lives in.
+	const at = (id: string): string => joinRoute(path, id);
+	const fail = (message: string): never => {
+		throw new Error(`pi-input/command (${rootName}): ${message}`);
+	};
 	for (const rule of group.rules) {
 		if (ids.has(rule.id)) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule id "${rule.id}" is duplicated — two rules with one id collapse onto a single handler`,
+			fail(
+				`rule id "${at(rule.id)}" is duplicated — two rules with one id collapse onto a single handler`,
 			);
 		}
 		ids.add(rule.id);
 		if (rule.match.kind === "words") {
 			const existing = selectors.get(rule.match.word);
 			if (existing !== undefined) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${rule.id}" declares the selector word "${rule.match.word}", which rule "${existing}" already declares — routing stops at the first match, so this rule's handler would be unreachable`,
+				fail(
+					`rule "${at(rule.id)}" declares the selector word "${rule.match.word}", which rule "${at(existing)}" already declares — routing stops at the first match, so this rule's handler would be unreachable`,
 				);
 			}
 			selectors.set(rule.match.word, rule.id);
@@ -216,125 +239,127 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 			prefixes.push({ prefix: rule.match.prefix, id: rule.id });
 		}
 		if (rule.match.kind === "words" && rule.match.word === "") {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${rule.id}" declares an empty selector word, which would match every input`,
+			fail(
+				`rule "${at(rule.id)}" declares an empty selector word, which would match every input`,
 			);
 		}
 		if (rule.match.kind === "word-prefix" && rule.match.prefix === "") {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${rule.id}" declares an empty prefix, which would match every input`,
+			fail(
+				`rule "${at(rule.id)}" declares an empty prefix, which would match every input`,
 			);
 		}
 		if (
 			(rule.match.kind === "words" && rule.match.word.startsWith("--")) ||
 			(rule.match.kind === "word-prefix" && rule.match.prefix.startsWith("--"))
 		) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${rule.id}" declares a "--"-prefixed selector — every "--"-prefixed token is classified as a flag or a help request before selectors match, so the rule could never match`,
+			fail(
+				`rule "${at(rule.id)}" declares a "--"-prefixed selector — every "--"-prefixed token is classified as a flag or a help request before selectors match, so the rule could never match`,
 			);
 		}
 		if (rule.id === "" || /[\s/]/.test(rule.id)) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule id "${rule.id}" must be non-empty and free of "/" and whitespace — route paths, help paths and handler keys are derived from ids, and a slash or space breaks help-path resolution`,
+			// The id is invalid, so a path-qualified name would point at a route
+			// that cannot exist; the bare id is the truthful pointer.
+			fail(
+				`rule id "${rule.id}" must be non-empty and free of "/" and whitespace — route paths, help paths and handler keys are derived from ids, and a slash or space breaks help-path resolution`,
 			);
 		}
 		if (rule.sub && rule.match.kind !== "words") {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${rule.id}" declares sub on a ${rule.match.kind} match — only a words match recurses into subcommands, so the nested handlers would be unreachable`,
+			fail(
+				`rule "${at(rule.id)}" declares sub on a ${rule.match.kind} match — only a words match recurses into subcommands, so the nested handlers would be unreachable`,
 			);
 		}
 		if (rule.match.kind === "fallback") {
 			if (fallbackId !== undefined) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${rule.id}" is a second fallback — the first fallback ("${fallbackId}") owns all remaining input at this level`,
+				fail(
+					`rule "${at(rule.id)}" is a second fallback — the first fallback ("${at(fallbackId)}") owns all remaining input at this level`,
 				);
 			}
 			fallbackId = rule.id;
 		} else if (rule.match.kind !== "bare" && fallbackId !== undefined) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${rule.id}" is declared after the fallback "${fallbackId}" and can never match — a fallback owns all remaining input at its level`,
+			fail(
+				`rule "${at(rule.id)}" is declared after the fallback "${at(fallbackId)}" and can never match — a fallback owns all remaining input at its level`,
 			);
 		}
 		if (rule.match.kind === "bare") {
 			if (bareId !== undefined) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${rule.id}" is a second bare rule — the first bare rule ("${bareId}") owns flag-free empty input at this level`,
+				fail(
+					`rule "${at(rule.id)}" is a second bare rule — the first bare rule ("${at(bareId)}") owns flag-free empty input at this level`,
 				);
 			}
 			bareId = rule.id;
 		}
-		const maxPositional = rule.maxPositional ?? 0;
-		if (rule.match.kind === "word-prefix" && maxPositional < 1) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${rule.id}" is a word-prefix rule with maxPositional ${maxPositional} — the stripped word is the rule's first positional, so every match would be an arity error`,
+		const maxPositional = positionalRoom(rule);
+		if (maxPositional < 0 || !Number.isInteger(maxPositional)) {
+			fail(
+				`rule "${at(rule.id)}" declares maxPositional ${maxPositional} — positional room counts payload words, so a negative or fractional bound would turn matches into dead arity errors or truncate the payload`,
 			);
 		}
-		// Nested violations name their route path, so the message points at the
-		// family the broken rule lives in.
-		const at = path === "" ? rule.id : `${path}/${rule.id}`;
+		if (rule.match.kind === "word-prefix" && maxPositional < 1) {
+			fail(
+				`rule "${at(rule.id)}" is a word-prefix rule with maxPositional ${maxPositional} — the stripped word is the rule's first positional, so every match would be an arity error`,
+			);
+		}
 		if (
 			rule.match.kind === "word-prefix" &&
 			rule.args !== undefined &&
 			!rule.args.startsWith(rule.match.prefix)
 		) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${at}" declares args "${rule.args}" on a word-prefix rule — the args grammar replaces the bare prefix of the address, so it must begin with the prefix "${rule.match.prefix}" or the rendered usage line would be text no input routes to`,
+			fail(
+				`rule "${at(rule.id)}" declares args "${rule.args}" on a word-prefix rule — the args grammar replaces the bare prefix of the address, so it must begin with the prefix "${rule.match.prefix}" or the rendered usage line would be text no input routes to`,
 			);
 		}
 		if (rule.then) {
 			// A word-prefix rule is subject-shaped without the flag: the stripped
 			// glyph word is the subject, so the slot needs a word of its own.
-			const subjectRule =
-				rule.subject === true || rule.match.kind === "word-prefix";
+			const subjectRule = isSubjectShaped(rule);
 			const required = subjectRule ? 2 : 1;
 			if (maxPositional < required) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${at}" declares a then slot with maxPositional ${maxPositional} — the enum word ${subjectRule ? "follows the subject" : "is the last positional"}, so maxPositional must be at least ${required}`,
+				fail(
+					`rule "${at(rule.id)}" declares a then slot with maxPositional ${maxPositional} — the enum word ${subjectRule ? "follows the subject" : "is the last positional"}, so maxPositional must be at least ${required}`,
 				);
 			}
 			if (subjectRule && maxPositional > required) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${at}" declares a then slot with maxPositional ${maxPositional} — the enum word follows the subject, and words past the slot would be silently unvalidated; use a trailing-slot rule (no subject) if the extra words are free`,
+				fail(
+					`rule "${at(rule.id)}" declares a then slot with maxPositional ${maxPositional} — the enum word follows the subject, and words past the slot would be silently unvalidated; use a trailing-slot rule (no subject) if the extra words are free`,
 				);
 			}
 			if (rule.args === undefined) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${at}" declares a then slot without args — the usage line would render no grammar for the slot`,
+				fail(
+					`rule "${at(rule.id)}" declares a then slot without args — the usage line would render no grammar for the slot`,
 				);
 			}
 			if (rule.then.enum.length === 0) {
-				throw new Error(
-					`pi-input/command (${rootName}): rule "${at}" declares a then slot with an empty enum — no payload word could ever fill it`,
+				fail(
+					`rule "${at(rule.id)}" declares a then slot with an empty enum — no payload word could ever fill it`,
 				);
 			}
 		}
 		const deadKeys = Object.keys(rule).filter(
-			(key) => !readableKeys(rule).has(key),
+			(key) => !RULE_KEYS[roleOf(rule)].has(key),
 		);
 		if (deadKeys.length > 0) {
 			const dead = deadKeys.map((key) => `"${key}"`).join(", ");
-			const head = `pi-input/command (${rootName}): rule "${at}"`;
 			const role = roleOf(rule);
 			if (role === "sub") {
-				throw new Error(
-					`${head} carries sub, so its nested rules run and it never does — declaring ${dead} would be silently ignored; declare them on the leaf rules`,
+				fail(
+					`rule "${at(rule.id)}" carries sub, so its nested rules run and it never does — declaring ${dead} would be silently ignored; declare them on the leaf rules`,
 				);
 			}
 			if (role === "bare") {
-				throw new Error(
-					`${head} is a bare rule and runs only on empty input, so declaring ${dead} would never apply — drop them or use a words or fallback rule`,
+				fail(
+					`rule "${at(rule.id)}" is a bare rule and runs only on empty input, so declaring ${dead} would never apply — drop them or use a words or fallback rule`,
 				);
 			}
-			throw new Error(
-				`${head} declares ${dead}, which its ${rule.match.kind} rule never reads — the field would be silently ignored at run time`,
+			fail(
+				`rule "${at(rule.id)}" declares ${dead}, which its ${rule.match.kind} rule never reads — the field would be silently ignored at run time`,
 			);
 		}
 		if (rule.subject === true && rule.then === undefined) {
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${at}" declares subject without a then slot — subject only orders the then slot after the first payload word, so it would be ignored`,
+			fail(
+				`rule "${at(rule.id)}" declares subject without a then slot — subject only orders the then slot after the first payload word, so it would be ignored`,
 			);
 		}
-		if (rule.sub) assertSpec(rule.sub, rootName, at);
+		if (rule.sub) assertSpec(rule.sub, rootName, at(rule.id));
 	}
 	// A selector word that starts with a sibling prefix is contested: routing
 	// hands every token beginning with the prefix to the prefix rule, and the
@@ -344,8 +369,20 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 	for (const { prefix, id } of prefixes) {
 		for (const [word, selectorId] of selectors) {
 			if (!word.startsWith(prefix)) continue;
-			throw new Error(
-				`pi-input/command (${rootName}): rule "${selectorId}" declares the selector word "${word}", which starts with the prefix "${prefix}" of rule "${id}" — the completer offers the prefix rule's slot before the selector can be typed, and a prefix rule declared first also takes the selector's token in the router, so the selector is unaddressable; rename one of them`,
+			fail(
+				`rule "${at(selectorId)}" declares the selector word "${word}", which starts with the prefix "${prefix}" of rule "${at(id)}" — the completer offers the prefix rule's slot before the selector can be typed, and a prefix rule declared first also takes the selector's token in the router, so the selector is unaddressable; rename one of them`,
+			);
+		}
+	}
+	// Sibling prefixes that overlap (one starts with the other, or they are
+	// equal) are contested: routing stops at the first match in declaration
+	// order, so the tokens both prefixes share all go to the rule declared
+	// first, and the other rule never claims them.
+	for (const { prefix, id } of prefixes) {
+		for (const { prefix: sibling, id: siblingId } of prefixes) {
+			if (id === siblingId || !sibling.startsWith(prefix)) continue;
+			fail(
+				`rule "${at(id)}" declares the prefix "${prefix}" and rule "${at(siblingId)}" declares the prefix "${sibling}", which starts with it — routing stops at the first match in declaration order, so the tokens both prefixes share all go to the rule declared first and the other rule never claims them; rename one of them`,
 			);
 		}
 	}

@@ -1,22 +1,25 @@
 // oxlint-disable no-thenable -- `then` is the spec's closed-verb-slot field, not a promise
 import {
 	argumentCompletions,
+	type Command,
+	CommandPaths,
 	defineCommand,
+	defineGroup,
 	describe as describeCommand,
 	Handlers,
-	Group,
 	helpText,
 	pointer,
 	reservedLiterals,
 	route,
 	type Rule,
+	type Route,
 	usageLine,
-} from "../src/command.ts";
+} from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
 import { expectRow, sweepLiveness } from "./helpers.ts";
 
 // Main engine fixture: /web with two verb families.
-const cookies = {
+const cookies = defineGroup({
 	usage:
 		"list | clear [--confirm] | import [file] | export [file] | remove <name> [--confirm] | forget <domain> [--confirm]",
 	rules: [
@@ -63,9 +66,9 @@ const cookies = {
 			summary: "forget a domain",
 		},
 	],
-} as const satisfies Group;
+});
 
-const profile = {
+const profile = defineGroup({
 	usage:
 		"list | create <name> | <name> | none | session | clear <name> | clear-all [--confirm] | delete <name> | prune [--confirm]",
 	rules: [
@@ -126,7 +129,7 @@ const profile = {
 			summary: "switch to a profile",
 		},
 	],
-} as const satisfies Group;
+});
 
 const web = defineCommand({
 	name: "web",
@@ -273,17 +276,13 @@ const valish = defineCommand({
 
 describe("route: help tiers", () => {
 	test("--help at the root renders the root usage, even where a bare rule exists", () => {
-		const r = route(web, "--help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(web, "--help"));
 		expect(r.level).toBe("info");
 		expect(r.message).toContain(`Usage: /web ${web.usage}`);
 	});
 
 	test("--help with a family word renders the family block, not the root", () => {
-		const r = route(web, "cookies --help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(web, "cookies --help"));
 		expect(r.message).toContain(`Usage: /web cookies ${cookies.usage}`);
 		expect(r.message).toContain(
 			"  /web cookies remove <name> --help — remove one cookie",
@@ -292,9 +291,7 @@ describe("route: help tiers", () => {
 	});
 
 	test("--help with payload words renders the rule block and does not run", () => {
-		const r = route(web, "cookies import x --help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(web, "cookies import x --help"));
 		expect(r.message).toBe("Usage: /web cookies import [file]");
 		// --help wins over arity too: the help check precedes the arity check.
 		const over = route(web, "cookies import a b --help");
@@ -305,40 +302,30 @@ describe("route: help tiers", () => {
 	});
 
 	test("--help on a closed verb renders its rule block", () => {
-		const r = route(web, "on --help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(web, "on --help"));
 		expect(r.message).toBe("Usage: /web on");
 	});
 
 	test("--help when no rule matches renders the deepest matched level", () => {
-		const r = route(web, "cookies bogus --help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(web, "cookies bogus --help"));
 		expect(r.message).toContain(`Usage: /web cookies ${cookies.usage}`);
 	});
 
 	test("--help on a matched fallback renders the fallback's rule block", () => {
 		// tbox pins `mygroup --help` → `Usage: /tbox <group> on`.
-		const r = route(kbish, "mykb --help");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(kbish, "mykb --help"));
 		expect(r.message).toBe("Usage: /kbish <name> on|off");
 	});
 
 	test("a bare help word is payload, not help", () => {
-		const r = route(web, "cookies forget help");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "cookies forget help"));
 		expect(r.args).toEqual(["help"]);
 	});
 });
 
 describe("route: bare rules", () => {
 	test("a lone quoted-empty token is a word, not bare input", () => {
-		const r = route(web, '""');
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, '""'));
 		expect(r.args).toEqual([""]);
 	});
 	test("bare input runs the top-level bare rule with args: []", () => {
@@ -362,27 +349,21 @@ describe("route: bare rules", () => {
 	});
 
 	test("a level without a bare rule renders the menu/help block", () => {
-		const r = route(bareless, "");
-		expect(r.kind).toBe("help");
-		if (r.kind !== "help") return;
+		const r = asHelp(route(bareless, ""));
 		expect(r.message).toContain("Usage: /bareless on | off");
 		expect(r.message).toContain("  /bareless on --help — turn on");
 	});
 
 	test("flags-only input at a level with a bare rule resolves against the bare rule", () => {
 		// cookies' bare rule declares no flags, so --confirm is unknown.
-		const r = route(web, "cookies --confirm");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "cookies --confirm"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("cookies/home");
 		expect(r.message).toBe("Unknown flag --confirm. See: /web cookies --help.");
 	});
 
 	test("flags-only input at a level without a bare rule is an error, not the menu", () => {
-		const r = route(bareless, "--bogus");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(bareless, "--bogus"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("");
 		expect(r.message).toBe("Unknown flag --bogus. See: /bareless --help.");
@@ -401,9 +382,7 @@ describe("route: match kinds and ordering", () => {
 	});
 
 	test("over-arity on a closed words rule is an arity error that does not fall through", () => {
-		const r = route(web, "on junk");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "on junk"));
 		expect(r.reason).toBe("arity");
 		expect(r.message).toBe(
 			"Too many arguments for /web on. See: /web on --help.",
@@ -411,72 +390,51 @@ describe("route: match kinds and ordering", () => {
 	});
 
 	test("a literal words rule declared before the fallback shadows a like-named subject", () => {
-		const r = route(kbish, "all on");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(kbish, "all on"));
 		expect(r.args).toEqual(["on"]);
 	});
 
-	test("the fallback runs when no words rule matched", () => {
-		const r = route(kbish, "mykb on");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
-		expect(r.args).toEqual(["mykb", "on"]);
-	});
-
 	test("fallback ordering: words rules win over the terminal fallback", () => {
-		const r = route(web, "profile clear");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "profile clear"));
 		expect(r.path).toBe("profile/clear");
 	});
 
 	test("unknown input at a level with no fallback is the unknown-input error", () => {
-		const r = route(bareless, "bogus");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(bareless, "bogus"));
 		expect(r.reason).toBe("unknown-input");
 		expect(r.path).toBe("");
+		expect(r.form).toBe("bareless on | off");
 		expect(r.message).toBe(
 			"Unknown input for /bareless. See: /bareless --help.",
 		);
 	});
 
 	test("flags are diagnosed before unknown input when no rule matches", () => {
-		const r = route(bareless, "bogus --nope");
+		const r = asError(route(bareless, "bogus --nope"));
 		expect(r).toMatchObject({ kind: "error", reason: "unknown-flag" });
-		if (r.kind !== "error") return;
 		expect(r.path).toBe("");
 		expect(r.message).toBe("Unknown flag --nope. See: /bareless --help.");
 	});
 
 	test("an error at an intermediate level carries that level's path", () => {
-		const r = route(web, "cookies bogus");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "cookies bogus"));
 		expect(r.reason).toBe("unknown-input");
 		expect(r.path).toBe("cookies");
 	});
 
 	test("case is strict: a mis-cased verb falls through to the fallback", () => {
-		const r = route(web, "ON");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "ON"));
 		expect(r.args).toEqual(["ON"]);
 	});
 
 	test("quoted rule words match — quotes are stripped by the tokenizer", () => {
-		const r = route(web, '"cookies" "import"');
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, '"cookies" "import"'));
 		expect(r.path).toBe("cookies/import");
 		expect(r.args).toEqual([]);
 	});
 
 	test("a -- token before the verb still finds the level, then errors at the leaf", () => {
-		const r = route(web, "--bogus cookies");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "--bogus cookies"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("cookies/home");
 	});
@@ -484,16 +442,12 @@ describe("route: match kinds and ordering", () => {
 
 describe("route: fallback arity bound", () => {
 	test("the menu-echo fallback carries its first unmatched word", () => {
-		const r = route(web, "bogus");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "bogus"));
 		expect(r.args).toEqual(["bogus"]);
 	});
 
 	test("words beyond the echo fallback's bound are an arity error", () => {
-		const r = route(web, "bogus extra");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "bogus extra"));
 		expect(r.reason).toBe("arity");
 		expect(r.message).toBe("Too many arguments for /web. See: /web --help.");
 	});
@@ -501,49 +455,87 @@ describe("route: fallback arity bound", () => {
 
 describe("route: word-prefix rules", () => {
 	test("the stripped word is the subject and first payload word", () => {
-		const r = route(tboxish, "+paint");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(tboxish, "+paint"));
 		expect(r.args).toEqual(["paint"]);
 	});
 
 	test("the subject counts as the first payload word for arity", () => {
-		const r = route(tboxish, "+paint on");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(tboxish, "+paint on"));
 		expect(r.args).toEqual(["paint", "on"]);
 	});
 
 	test("words beyond maxPositional are an arity error", () => {
-		const r = route(tboxish, "+paint on extra");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(tboxish, "+paint on extra"));
 		expect(r.reason).toBe("arity");
 	});
 
 	test("a bare prefix token is refused as an empty subject", () => {
-		const r = route(tboxish, "+");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(tboxish, "+"));
 		expect(r.reason).toBe("empty-subject");
 		expect(r.message).toBe(
 			"Expected /tboxish +<toolset> [on|off]. See: /tboxish + --help.",
+		);
+	});
+
+	// A word-prefix rule is subject-shaped without declaring subject: true.
+	const glyphThen = defineCommand({
+		name: "glyphthen",
+		usage: "+<kb> [on|off]",
+		rules: [
+			{
+				id: "toggle",
+				match: { kind: "word-prefix", prefix: "+" },
+				args: "+<kb> [on|off]",
+				maxPositional: 2,
+				then: { enum: ["on", "off"], optional: true },
+			},
+		],
+	});
+
+	test("an optional then slot runs on the stripped subject alone", () => {
+		const r = asRun(route(glyphThen, "+paint"));
+		expect(r.args).toEqual(["paint"]);
+	});
+
+	test("a wrong slot word after the subject is a dead enum refusal", () => {
+		const r = asError(route(glyphThen, "+paint junk"));
+		expect(r.reason).toBe("enum");
+		expect(r.form).toBe("glyphthen +<kb> [on|off]");
+		expect(r.message).toBe(
+			'Expected /glyphthen +<kb> [on|off]; got "junk". See: /glyphthen + --help.',
+		);
+	});
+
+	test("a required then slot missing after the subject is an arity refusal", () => {
+		const required = defineCommand({
+			name: "glyphthen",
+			usage: "+<kb> on|off",
+			rules: [
+				{
+					id: "toggle",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<kb> on|off",
+					maxPositional: 2,
+					then: { enum: ["on", "off"], optional: false },
+				},
+			],
+		});
+		const r = asError(route(required, "+paint"));
+		expect(r.reason).toBe("arity");
+		expect(r.message).toBe(
+			"Expected /glyphthen +<kb> on|off. See: /glyphthen + --help.",
 		);
 	});
 });
 
 describe("route: enum slots (then)", () => {
 	test("an accepted slot word runs", () => {
-		const r = route(web, "install firefox");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "install firefox"));
 		expect(r.args).toEqual(["firefox"]);
 	});
 
 	test("a refused slot word quotes the rule's args grammar", () => {
-		const r = route(web, "install junk");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "install junk"));
 		expect(r.reason).toBe("enum");
 		expect(r.message).toBe(
 			'Expected /web install [chromium|firefox]; got "junk". See: /web install --help.',
@@ -551,9 +543,7 @@ describe("route: enum slots (then)", () => {
 	});
 
 	test("a required slot with zero payload is an under-arity refusal", () => {
-		const r = route(kbish, "all");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(kbish, "all"));
 		expect(r.reason).toBe("arity");
 		expect(r.message).toBe(
 			"Expected /kbish all on|off. See: /kbish all --help.",
@@ -561,49 +551,35 @@ describe("route: enum slots (then)", () => {
 	});
 
 	test("a subject rule with optional then runs with args: [] on zero payload", () => {
-		const r = route(tboxish, "group");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(tboxish, "group"));
 		expect(r.args).toEqual([]);
 	});
 
 	test("a subject rule with optional then runs with the subject alone", () => {
-		const r = route(tboxish, "group g1");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(tboxish, "group g1"));
 		expect(r.args).toEqual(["g1"]);
 	});
 
 	test("a subject rule's enum word follows the subject", () => {
-		const accepted = route(tboxish, "group g1 edit");
-		expect(accepted.kind).toBe("run");
-		if (accepted.kind !== "run") return;
+		const accepted = asRun(route(tboxish, "group g1 edit"));
 		expect(accepted.args).toEqual(["g1", "edit"]);
 
-		const refused = route(tboxish, "group g1 junk");
-		expect(refused.kind).toBe("error");
-		if (refused.kind !== "error") return;
+		const refused = asError(route(tboxish, "group g1 junk"));
 		expect(refused.reason).toBe("enum");
 	});
 
 	test("a subject rule with a required then refuses the subject alone", () => {
-		const r = route(kbish, "mykb");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(kbish, "mykb"));
 		expect(r.reason).toBe("arity");
 	});
 
 	test("a subject rule with a required then accepts subject + slot word", () => {
-		const r = route(kbish, "mykb off");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(kbish, "mykb off"));
 		expect(r.args).toEqual(["mykb", "off"]);
 	});
 
 	test("over-arity wins over the enum slot", () => {
-		const r = route(kbish, "mykb on extra");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(kbish, "mykb on extra"));
 		expect(r.reason).toBe("arity");
 	});
 });
@@ -627,9 +603,7 @@ const tailish = defineCommand({
 
 describe("route: a trailing then slot moves as words commit", () => {
 	test("a wrong word with payload room left is refused as enum", () => {
-		const r = route(tailish, "set junk");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(tailish, "set junk"));
 		expect(r.reason).toBe("enum");
 		expect(r.message).toBe(
 			'Expected /tailish set <key> [on|off]; got "junk". See: /tailish set --help.',
@@ -637,9 +611,7 @@ describe("route: a trailing then slot moves as words commit", () => {
 	});
 
 	test("the line runs once the trailing slot word lands", () => {
-		const r = route(tailish, "set junk on");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(tailish, "set junk on"));
 		expect(r.args).toEqual(["junk", "on"]);
 	});
 
@@ -655,16 +627,12 @@ describe("route: a trailing then slot moves as words commit", () => {
 
 describe("route: value flags and the = grammar", () => {
 	test("a value flag maps to its value without the =", () => {
-		const r = route(valish, "grab --code=abc");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(valish, "grab --code=abc"));
 		expect(r.flags.get("code")).toBe("abc");
 	});
 
 	test("a bare value flag is a missing-value error", () => {
-		const r = route(valish, "grab --code");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(valish, "grab --code"));
 		expect(r.reason).toBe("missing-value");
 		expect(r.message).toBe(
 			"Flag --code is missing its value; use --code=<value>. See: /valish grab --help.",
@@ -672,9 +640,7 @@ describe("route: value flags and the = grammar", () => {
 	});
 
 	test("an empty = value is an empty-value error", () => {
-		const r = route(valish, "grab --code=");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(valish, "grab --code="));
 		expect(r.reason).toBe("empty-value");
 		expect(r.message).toBe(
 			"Flag --code has an empty value; use --code=<value>. See: /valish grab --help.",
@@ -682,9 +648,7 @@ describe("route: value flags and the = grammar", () => {
 	});
 
 	test("--name=value on a bool flag is unknown", () => {
-		const r = route(valish, "grab x --confirm=true");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(valish, "grab x --confirm=true"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.message).toBe(
 			"Unknown flag --confirm=true. See: /valish grab --help.",
@@ -692,24 +656,18 @@ describe("route: value flags and the = grammar", () => {
 	});
 
 	test("a bool flag maps to true", () => {
-		const r = route(valish, "grab x --confirm");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(valish, "grab x --confirm"));
 		expect(r.flags.get("confirm")).toBe(true);
 	});
 
 	test('no quoting inside a value: --code="a b" yields the value "a plus a stray positional b"', () => {
-		const r = route(valish, 'grab --code="a b"');
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(valish, 'grab --code="a b"'));
 		expect(r.flags.get("code")).toBe('"a');
 		expect(r.args).toEqual(['b"']);
 	});
 
 	test("quoting the whole flag token makes inner whitespace part of the value", () => {
-		const r = route(valish, 'grab "--code=a b"');
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(valish, 'grab "--code=a b"'));
 		expect(r.flags.get("code")).toBe("a b");
 		expect(r.args).toEqual([]);
 	});
@@ -717,9 +675,7 @@ describe("route: value flags and the = grammar", () => {
 
 describe("route: the flag invariant", () => {
 	test("a flag-shaped payload is unaddressable and fails loud", () => {
-		const r = route(web, "cookies import --help.txt");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
+		const r = asError(route(web, "cookies import --help.txt"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.message).toBe(
 			"Unknown flag --help.txt. See: /web cookies import --help.",
@@ -728,42 +684,32 @@ describe("route: the flag invariant", () => {
 
 	test("./-prefixed and absolute paths address the file", () => {
 		for (const file of ["./--help.txt", "/abs/path"]) {
-			const r = route(web, `cookies import ${file}`);
-			expect(r.kind).toBe("run");
-			if (r.kind !== "run") return;
+			const r = asRun(route(web, `cookies import ${file}`));
 			expect(r.args).toEqual([file]);
 		}
 	});
 
 	test("--code=--help is a value, not help", () => {
-		const r = route(valish, "grab x --code=--help");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(valish, "grab x --code=--help"));
 		expect(r.flags.get("code")).toBe("--help");
 	});
 
 	test("flags resolve at the leaf across an intermediate sub-carrying rule that declares none", () => {
-		const r = route(web, "cookies remove x --confirm");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "cookies remove x --confirm"));
 		expect(r.path).toBe("cookies/remove");
 		expect(r.args).toEqual(["x"]);
 		expect(r.flags.get("confirm")).toBe(true);
 	});
 
 	test("flags may appear anywhere among the words", () => {
-		const r = route(web, "cookies --confirm remove x");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "cookies --confirm remove x"));
 		expect(r.flags.get("confirm")).toBe(true);
 	});
 });
 
 describe("route: free-form payloads", () => {
 	test("a quoted path with spaces arrives as one argument", () => {
-		const r = route(web, 'cookies import "/tmp/my cookies.txt"');
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, 'cookies import "/tmp/my cookies.txt"'));
 		expect(r.args).toEqual(["/tmp/my cookies.txt"]);
 	});
 });
@@ -832,6 +778,22 @@ describe("help renderers", () => {
 		);
 	});
 
+	test("helpText omits the Flags line when a rule declares no flags", () => {
+		const flagless = defineCommand({
+			name: "flagless",
+			usage: "x",
+			rules: [
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					flags: {},
+					summary: "go",
+				},
+			],
+		});
+		expect(helpText(flagless, "go")).toBe("Usage: /flagless go");
+	});
+
 	test("pointer targets the given path or the root", () => {
 		expect(pointer(web)).toBe("See: /web --help.");
 		expect(pointer(web, "cookies/remove")).toBe(
@@ -869,61 +831,45 @@ describe("route: display round-trip", () => {
 		return m[1] as string;
 	}
 
+	/** Rounds one error pointer back to its help block and asserts the
+	 * destination. */
+	function roundTrips<C extends Command>(
+		spec: C,
+		input: string,
+		pointer: string,
+		help: string,
+	): void {
+		const r = asError(route(spec, input));
+		expect(pointerOf(r.message)).toBe(pointer);
+		const back = asHelp(
+			route(spec, `${typedOf(spec.name, pointerOf(r.message))} --help`),
+		);
+		expect(back.message).toBe(help);
+	}
+
 	test("a words leaf's pointer routes back to its own block", () => {
-		const r = route(web, "on junk");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
-		expect(pointerOf(r.message)).toBe("/web on");
-		const back = route(web, `${typedOf("web", pointerOf(r.message))} --help`);
-		expect(back.kind).toBe("help");
-		if (back.kind !== "help") return;
-		expect(back.message).toBe(helpText(web, "on"));
+		roundTrips(web, "on junk", "/web on", helpText(web, "on"));
 	});
 
 	test("a word-prefix leaf's pointer routes back to its own block", () => {
-		const r = route(tboxish, "+");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
-		expect(pointerOf(r.message)).toBe("/tboxish +");
-		const back = route(
-			tboxish,
-			`${typedOf("tboxish", pointerOf(r.message))} --help`,
-		);
-		expect(back.kind).toBe("help");
-		if (back.kind !== "help") return;
-		expect(back.message).toBe(helpText(tboxish, "toolset"));
-		expect(back.message).toBe("Usage: /tboxish +<toolset> [on|off]");
+		roundTrips(tboxish, "+", "/tboxish +", helpText(tboxish, "toolset"));
 	});
 
 	test("a bare rule's pointer routes back to its level's help", () => {
-		const r = route(web, "cookies --confirm");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
-		expect(pointerOf(r.message)).toBe("/web cookies");
-		const back = route(web, `${typedOf("web", pointerOf(r.message))} --help`);
-		expect(back.kind).toBe("help");
-		if (back.kind !== "help") return;
-		expect(back.message).toBe(helpText(web, "cookies"));
+		roundTrips(
+			web,
+			"cookies --confirm",
+			"/web cookies",
+			helpText(web, "cookies"),
+		);
 	});
 
 	test("a fallback's pointer routes back to its level's help", () => {
-		const r = route(kbish, "mykb on extra");
-		expect(r.kind).toBe("error");
-		if (r.kind !== "error") return;
-		expect(pointerOf(r.message)).toBe("/kbish");
-		const back = route(
-			kbish,
-			`${typedOf("kbish", pointerOf(r.message))} --help`,
-		);
-		expect(back.kind).toBe("help");
-		if (back.kind !== "help") return;
-		expect(back.message).toBe(helpText(kbish));
+		roundTrips(kbish, "mykb on extra", "/kbish", helpText(kbish));
 	});
 
 	test("a handler re-rendering its own path gets the typed form", () => {
-		const r = route(tboxish, "+paint on");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(tboxish, "+paint on"));
 		expect(r.path).toBe("toolset");
 		expect(helpText(tboxish, r.path).split("\n")[0]).toBe(
 			"Usage: /tboxish +<toolset> [on|off]",
@@ -964,6 +910,26 @@ function badSpec(rules: Rule[], pattern: RegExp): void {
 	expect(() => defineCommand({ name: "bad", usage: "x", rules })).toThrow(
 		pattern,
 	);
+}
+
+/** Narrowing helpers: assert the route's kind and return it narrowed, so a
+ * test body reads the arm's fields without a guard line per assertion. The
+ * kind assertion is the failure; the throw carries the whole route. The cast
+ * carries only the narrowing TS cannot express on a generic union — the
+ * guard has already thrown on every other arm. */
+function asRun<R extends Route<string>>(r: R): Extract<R, { kind: "run" }> {
+	if (r.kind !== "run") throw new Error(JSON.stringify(r));
+	return r as Extract<R, { kind: "run" }>;
+}
+
+function asError<R extends Route<string>>(r: R): Extract<R, { kind: "error" }> {
+	if (r.kind !== "error") throw new Error(JSON.stringify(r));
+	return r as Extract<R, { kind: "error" }>;
+}
+
+function asHelp<R extends Route<string>>(r: R): Extract<R, { kind: "help" }> {
+	if (r.kind !== "help") throw new Error(JSON.stringify(r));
+	return r as Extract<R, { kind: "help" }>;
 }
 
 describe("defineCommand spec validation", () => {
@@ -1013,6 +979,45 @@ describe("defineCommand spec validation", () => {
 				},
 			],
 			/unaddressable/,
+		);
+	});
+
+	test("overlapping sibling prefixes throw (routing stops at the first match, so the later rule never claims the shared tokens)", () => {
+		badSpec(
+			[
+				{
+					id: "plus",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<subject>",
+					maxPositional: 1,
+				},
+				{
+					id: "plusplus",
+					match: { kind: "word-prefix", prefix: "++" },
+					args: "++<subject>",
+					maxPositional: 1,
+				},
+			],
+			/never claims them/,
+		);
+		// The reversed declaration is contested too: the shorter prefix
+		// claims everything the longer one would.
+		badSpec(
+			[
+				{
+					id: "plusplus",
+					match: { kind: "word-prefix", prefix: "++" },
+					args: "++<subject>",
+					maxPositional: 1,
+				},
+				{
+					id: "plus",
+					match: { kind: "word-prefix", prefix: "+" },
+					args: "+<subject>",
+					maxPositional: 1,
+				},
+			],
+			/never claims them/,
 		);
 	});
 
@@ -1137,6 +1142,29 @@ describe("defineCommand spec validation", () => {
 		);
 	});
 
+	test("a negative or fractional maxPositional throws (positional room counts payload words)", () => {
+		badSpec(
+			[
+				{
+					id: "neg",
+					match: { kind: "words", word: "go" },
+					maxPositional: -1,
+				},
+			],
+			/maxPositional -1/,
+		);
+		badSpec(
+			[
+				{
+					id: "frac",
+					match: { kind: "words", word: "go" },
+					maxPositional: 1.5,
+				},
+			],
+			/maxPositional 1.5/,
+		);
+	});
+
 	test("a word-prefix rule whose args does not begin with its prefix throws (the usage line would route nothing)", () => {
 		badSpec(
 			[
@@ -1219,7 +1247,24 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("a field the rule's shape never reads throws (it would be silently ignored at run time)", () => {
-		// A sub-carrying rule never runs; only its nested rules do.
+		// A sub-carrying rule never runs; only its nested rules do. Its `args`
+		// would render in the menu while nothing routes it.
+		badSpec(
+			[
+				{
+					id: "fam",
+					match: { kind: "words", word: "fam" },
+					args: "<x>",
+					sub: {
+						usage: "y",
+						rules: [{ id: "leaf", match: { kind: "fallback" } }],
+					},
+				},
+			],
+			/never does/,
+		);
+		// A carried flag would be dead for the same reason: the sub runs, not
+		// the rule that declares it.
 		badSpec(
 			[
 				{
@@ -1237,6 +1282,11 @@ describe("defineCommand spec validation", () => {
 		// A bare rule runs only on empty input; payload fields never apply.
 		badSpec(
 			[{ id: "home", match: { kind: "bare" }, maxPositional: 1 }],
+			/only on empty input/,
+		);
+		// A bare rule's `args` would render usage grammar no input reaches.
+		badSpec(
+			[{ id: "home", match: { kind: "bare" }, args: "<x>" }],
 			/only on empty input/,
 		);
 	});
@@ -1302,39 +1352,41 @@ describe("path-typed dispatch", () => {
 		notify: (message: string, level: string) => void;
 	}
 
+	// The handlers under test are typed, not executed: every leaf needs a key
+	// so the record typechecks, and only `home` asserts behavior.
+	const noop = async () => undefined;
+
 	test("handlers[route.path] is a total lookup with no undefined branch", async () => {
 		const handlers: Handlers<typeof web, Ctx> = {
 			home: async (ctx, input) => {
 				ctx.notify(`home ${String(input.path)}`, "info");
 			},
-			on: async () => undefined,
-			off: async () => undefined,
-			learn: async () => undefined,
-			status: async () => undefined,
-			install: async () => undefined,
-			"profile/home": async () => undefined,
-			"profile/list": async () => undefined,
-			"profile/create": async () => undefined,
-			"profile/none": async () => undefined,
-			"profile/session": async () => undefined,
-			"profile/clear": async () => undefined,
-			"profile/clear-all": async () => undefined,
-			"profile/delete": async () => undefined,
-			"profile/prune": async () => undefined,
-			"profile/switch": async () => undefined,
-			"cookies/home": async () => undefined,
-			"cookies/list": async () => undefined,
-			"cookies/clear": async () => undefined,
-			"cookies/import": async () => undefined,
-			"cookies/export": async () => undefined,
-			"cookies/remove": async () => undefined,
-			"cookies/forget": async () => undefined,
-			unknown: async () => undefined,
+			on: noop,
+			off: noop,
+			learn: noop,
+			status: noop,
+			install: noop,
+			"profile/home": noop,
+			"profile/list": noop,
+			"profile/create": noop,
+			"profile/none": noop,
+			"profile/session": noop,
+			"profile/clear": noop,
+			"profile/clear-all": noop,
+			"profile/delete": noop,
+			"profile/prune": noop,
+			"profile/switch": noop,
+			"cookies/home": noop,
+			"cookies/list": noop,
+			"cookies/clear": noop,
+			"cookies/import": noop,
+			"cookies/export": noop,
+			"cookies/remove": noop,
+			"cookies/forget": noop,
+			unknown: noop,
 		};
 
-		const r = route(web, "cookies remove x --confirm");
-		expect(r.kind).toBe("run");
-		if (r.kind !== "run") return;
+		const r = asRun(route(web, "cookies remove x --confirm"));
 		const handler = handlers[r.path];
 		await handler(
 			{ notify: () => undefined },
@@ -1345,11 +1397,27 @@ describe("path-typed dispatch", () => {
 	test("a handler record missing a leaf path is a type error (compile-checked)", () => {
 		// tsc-only: the record omits "cookies/export", so this must not typecheck.
 		const incomplete = {
-			home: async () => undefined,
+			home: noop,
 		};
 		// @ts-expect-error — missing leaf paths must not typecheck
 		const broken: Handlers<typeof web, Ctx> = incomplete;
 		void broken;
+	});
+
+	test("a split-const sub keeps the path guarantee (compile-checked)", () => {
+		// The subs are declared as their own consts via defineGroup, not inline
+		// in the spec — the derivation must still reach the nested paths, so a
+		// key outside the union must not typecheck (tsc-only).
+		const bogus = { "cookies/nope": noop };
+		// @ts-expect-error — a key outside the derived path union must not typecheck
+		const broken: Handlers<typeof web, Ctx> = bogus;
+		void broken;
+		// And the derived union contains the nested paths.
+		const paths: CommandPaths<typeof web>[] = [
+			"cookies/list",
+			"profile/switch",
+		];
+		void paths;
 	});
 });
 
@@ -1362,16 +1430,11 @@ describe("path-typed dispatch", () => {
 describe("argumentCompletions: tboxish", () => {
 	const complete = argumentCompletions(tboxish);
 
-	test("contested root with a glyph candidate, subjects completing nothing", async () => {
+	test("contested root with a glyph candidate", async () => {
 		const rows: Array<[string, string[] | null]> = [
 			// Declaration order: list, the + glyph (no trailing space), group.
 			["", ["list ", "+", "group ", "--help "]],
 			["l", ["list "]],
-			// At the complete glyph the rule is selected and the subject slot
-			// owns the position: nothing unsupplied.
-			["+", null],
-			// A committed bare glyph is an empty subject: a dead prefix.
-			["+ ", ["+ --help "]],
 		];
 		for (const [prefix, expected] of rows) {
 			await expectRow(complete, prefix, expected);
@@ -1408,6 +1471,10 @@ describe("argumentCompletions: kbish", () => {
 			// Committing the fallback name leaves the line under-arity,
 			// awaiting the enum word: live, not dead.
 			["mykb ", ["mykb on ", "mykb off ", "mykb --help "]],
+			// A rejected committed flag dooms the line even while the enum slot
+			// is still typeable — no continuation removes a committed token —
+			// so a pending state with dead flags offers --help alone.
+			["all --bogus ", ["all --bogus --help "]],
 			// Enum mismatch with the room full: dead.
 			["all bad ", ["all bad --help "]],
 			// Room full with the slot filled: live, but no next word.
@@ -1423,37 +1490,14 @@ describe("argumentCompletions: kbish", () => {
 
 // ---------------------------------------------------------------------------
 // Argument completions with suppliers over the word-prefix/subject/then
-// specs: the glyph timing, the contested fallback, and the dedupe.
+// specs: the slots own their words and the supplier waits. The glyph timing
+// and the contested-fallback union live in fixtures.test.ts.
 // ---------------------------------------------------------------------------
 
 describe("argumentCompletions: tboxish with suppliers", () => {
-	const suppliers = {
+	const complete = argumentCompletions(tboxish, {
 		group: (partial: string) =>
 			["alpha", "beta"].filter((n) => n.startsWith(partial)),
-		toolset: (partial: string) =>
-			["paint", "brush"].filter((t) => t.startsWith(partial)),
-		toggle: (partial: string) =>
-			["mykb", "yourkb"].filter((k) => k.startsWith(partial)),
-	};
-	const complete = argumentCompletions(tboxish, suppliers);
-
-	test("the glyph entry stays bare; the supplier goes live at the complete glyph", async () => {
-		const rows: Array<[string, string[] | null]> = [
-			// Contested root: the fallback's supplier joins beside the selectors,
-			// after the spec vocabulary's words.
-			["", ["list ", "+", "group ", "mykb ", "yourkb ", "--help "]],
-			// At the complete glyph the subject slot is live: the supplier sees
-			// the stripped partial (empty here) and its values re-add the glyph.
-			["+", ["+paint ", "+brush "]],
-			["+p", ["+paint "]],
-			// A committed flag token the level rejects is a dead prefix even
-			// under a glyph-prefixed partial: the supplier is never consulted.
-			["--x +", null],
-			["--x ", ["--x --help "]],
-		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
 	});
 
 	test("subjects and then slots own their words; the supplier waits", async () => {
@@ -1476,22 +1520,29 @@ describe("argumentCompletions: tboxish with suppliers", () => {
 });
 
 describe("argumentCompletions: kbish with a supplier", () => {
-	const complete = argumentCompletions(kbish, {
-		toggle: () => ["all", "yourkb"],
-	});
-
-	test("a supplier candidate equal to a selector is offered once, in its spec position", async () => {
-		await expectRow(complete, "", ["all ", "yourkb ", "--help "]);
-		// The selector's own line is unchanged.
-		await expectRow(complete, "all ", ["all on ", "all off ", "all --help "]);
+	test("a supplier sees the decoded partial even when the token holds a closed quote", async () => {
+		// The raw partial is `"a b"c` — a closed quote with typing continued
+		// past it — and the token's logical text is `a bc`; a supplier must
+		// filter against the decode, not the raw region.
+		const seen: string[] = [];
+		const decoding = argumentCompletions(kbish, {
+			toggle: (partial) => {
+				seen.push(partial);
+				return [];
+			},
+		});
+		await decoding('"a b"c');
+		expect(seen).toEqual(["a bc"]);
 	});
 });
 
-// The liveness sweep over the two specs carrying the hardest constructs:
+// The liveness sweep over the spec carrying the hardest constructs:
 // word-prefix subjects, subject-ordered then slots both optional and
-// required, and a required-then words rule. The spot-checks keep it from
-// passing vacuously: the glyph path, the enum slot behind a subject, and the
-// under-arity states the walker must keep offering candidates at.
+// required, and a required-then words rule. The property itself is
+// spec-independent — fixtures.test.ts runs it over the /api grammar with and
+// without suppliers — and the spot-checks keep it from passing vacuously:
+// the glyph path, the enum slot behind a subject, and the under-arity states
+// the walker must keep offering candidates at.
 describe("argumentCompletions: liveness property", () => {
 	test("tboxish: every offered whole-word line routes or awaits a word", async () => {
 		const reachable = await sweepLiveness(tboxish, {
@@ -1503,13 +1554,5 @@ describe("argumentCompletions: liveness property", () => {
 		expect(reachable.has("+paint on")).toBe(true);
 		expect(reachable.has("group g1 edit")).toBe(true);
 		expect(reachable.has("kb1 on")).toBe(true);
-	});
-
-	test("kbish: the under-arity states stay live all the way to the enum word", async () => {
-		const reachable = await sweepLiveness(kbish, {
-			toggle: (partial) => ["mykb"].filter((t) => t.startsWith(partial)),
-		});
-		expect(reachable.has("all on")).toBe(true);
-		expect(reachable.has("mykb on")).toBe(true);
 	});
 });

@@ -8,7 +8,7 @@
  * reads (`acceptsWord`). The router and the completion walker both read this
  * one home, so they cannot drift. It sees structure only — the raw line was
  * already split and classified by `parse.ts`; reasons are codes, and the
- * sentences live with the router's renderers.
+ * sentences live in `help.ts`.
  */
 
 import { addressOf, joinRoute } from "./derive.ts";

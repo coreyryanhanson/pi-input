@@ -1,10 +1,12 @@
 /**
  * The renderers derived from the spec: usage, menus, help text, pointers,
- * and descriptions. All resolve against the spec, so no rendered string
- * can diverge from what routing accepts.
+ * descriptions, and the router's default rejection sentences. Every rendered
+ * string derives from the spec or from the site the router rejected at, so
+ * nothing the user reads can diverge from what routing accepts.
  */
 
 import { addressOf, bareFormOf, formOf, joinAddr } from "./derive.ts";
+import { flagAcceptors, type FlagResolution, type Level } from "./matching.ts";
 import type { Command, Group, Rule, RuleFlags } from "./spec.ts";
 
 interface ResolvedPath {
@@ -120,7 +122,7 @@ function flagSummary(flags: RuleFlags): string {
 }
 
 /** The standard error pointer sentence for a typed address. */
-export function pointerFor(address: string): string {
+function pointerFor(address: string): string {
 	return `See: /${address} --help.`;
 }
 
@@ -131,6 +133,97 @@ export function pointerFor(address: string): string {
 export function pointer(command: Command, path?: string): string {
 	const { address } = resolve(command, path);
 	return pointerFor(address);
+}
+
+/** The identity triple every default sentence names: the typed address the
+ * message points at, the route path and grammar form the route carries.
+ * Derived once per rejecting site, so the three cannot disagree. */
+export interface Site {
+	address: string;
+	path: string;
+	form: string;
+}
+
+/** A sentence with its pointer suffix — the standard error shape. */
+function withPointer(sentence: string, address: string): string {
+	return `${sentence} ${pointerFor(address)}`;
+}
+
+/** The unknown-input refusal. Also a reserved word's default: the router
+ * cannot know the user's intent, so the wording is the plain refusal and
+ * `reason` is the caller's signal. */
+export function unknownInputMessage(site: Site): string {
+	return withPointer(`Unknown input for /${site.address}.`, site.address);
+}
+
+/** The `Expected /<form>` refusal for a line that stopped short: the empty
+ * subject and the missing positional slot share the sentence. */
+export function expectedFormMessage(site: Site): string {
+	return withPointer(`Expected /${site.form}.`, site.address);
+}
+
+/** The selector-slot refusal: the form, then the offending word. */
+export function enumSlotMessage(site: Site, slot: string | undefined): string {
+	return withPointer(
+		`Expected /${site.form}; got "${slot ?? ""}".`,
+		site.address,
+	);
+}
+
+/** The arity refusal for a completed line that carries too much. */
+export function tooManyArgsMessage(site: Site): string {
+	return withPointer(`Too many arguments for /${site.address}.`, site.address);
+}
+
+/** The default sentences for the two value-shape flag failures. */
+export function flagValueMessage(
+	site: Site,
+	resolved: Extract<
+		FlagResolution,
+		{ reason: "missing-value" | "empty-value" }
+	>,
+): string {
+	const sentence =
+		resolved.reason === "missing-value"
+			? `Flag --${resolved.name} is missing its value; use --${resolved.name}=<value>.`
+			: `Flag --${resolved.name} has an empty value; use --${resolved.name}=<value>.`;
+	return withPointer(sentence, site.address);
+}
+
+/** Sibling addresses in the unknown-flag sentence before the list becomes noise. */
+const KNOWN_ON_CAP = 3;
+
+/** The unknown-flag sentence. `flagAcceptors` names every sibling rule whose
+ * address re-routes with the offending token typed back — probed as the token
+ * itself, so a `values` declarer is enumerated only for the `=value` form and
+ * a bool declarer never for it — and each listed address routes back when
+ * typed with the token, so the enumerated sentence carries no pointer of its
+ * own. No sibling accepts the token: the generic sentence with the rejecting
+ * site's pointer. Past the cap: the sentence points at the rejecting level. */
+export function unknownFlagMessage(
+	level: Level,
+	token: string,
+	site: Site,
+): string {
+	const knownOn = flagAcceptors(level.command, token).map((rule) =>
+		addressOf(rule, level.addr),
+	);
+	if (knownOn.length === 0) {
+		return withPointer(`Unknown flag ${token}.`, site.address);
+	}
+	const head = `Unknown flag ${token} for /${site.address}.`;
+	if (knownOn.length > KNOWN_ON_CAP) {
+		return withPointer(head, level.addr);
+	}
+	return `${head} Known on: ${knownOn.map((addr) => `/${addr}`).join(", ")}.`;
+}
+
+/** The refusal for a committed separator on a command with no rule to claim
+ * the tail. The sentence matches the unknown-flag default because the
+ * offending token is literally `--`; the distinct reason lets callers own
+ * the wording. */
+export function unclaimedTailMessage(site: Site): string {
+	return withPointer("Unknown flag --.", site.address);
 }
 
 /** The `registerCommand` description. The grammar string lives in the spec,

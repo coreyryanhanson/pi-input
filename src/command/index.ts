@@ -24,8 +24,8 @@
  * type derivation), `parse.ts` (the tokenizer, scan, and the entry split),
  * `matching.ts` (the claim and positional semantics dispatch and completion
  * share), `router.ts` (routing), `completions.ts` (the argument completer and
- * completion value assembly), and `help.ts` (renderers). The public API is
- * exactly the re-exports below.
+ * completion value assembly), and `help.ts` (renderers and the router's
+ * default sentences). The public API is exactly the re-exports below.
  */
 
 export { defineCommand, defineGroup } from "./validate.ts";

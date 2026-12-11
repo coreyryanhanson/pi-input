@@ -8,14 +8,7 @@
  * lives in `matching.ts`.
  */
 
-import {
-	flagAcceptors,
-	rootLevel,
-	settle,
-	verdict,
-	type FlagResolution,
-	type Level,
-} from "./matching.ts";
+import { rootLevel, settle, verdict, type Level } from "./matching.ts";
 import { splitLine } from "./parse.ts";
 import {
 	addressOf,
@@ -24,7 +17,17 @@ import {
 	joinRoute,
 	reservedLiterals,
 } from "./derive.ts";
-import { helpText, pointerFor } from "./help.ts";
+import {
+	enumSlotMessage,
+	expectedFormMessage,
+	flagValueMessage,
+	helpText,
+	type Site,
+	tooManyArgsMessage,
+	unknownFlagMessage,
+	unknownInputMessage,
+	unclaimedTailMessage,
+} from "./help.ts";
 import type { Command, ErrorReason, Route, Rule } from "./spec.ts";
 import type { CommandPaths } from "./validate.ts";
 
@@ -70,15 +73,6 @@ interface Carried {
 
 type Outcome = Route<string>;
 
-/** The identity triple every default sentence names: the typed address the
- * message points at, the route path and grammar form the route carries.
- * Derived once per rejecting site, so the three cannot disagree. */
-interface Site {
-	address: string;
-	path: string;
-	form: string;
-}
-
 /** The rejecting rule's site. */
 function ruleSite(level: Level, rule: Rule): Site {
 	return {
@@ -103,11 +97,8 @@ function unknownInput(
 	level: Level,
 	reason: "unknown-input" | "reserved",
 ): Outcome {
-	return errRoute(
-		reason,
-		`Unknown input for /${level.addr}.`,
-		levelSite(level),
-	);
+	const site = levelSite(level);
+	return errRoute(reason, unknownInputMessage(site), site);
 }
 
 function routeLevel(level: Level, words: string[], carried: Carried): Outcome {
@@ -122,12 +113,17 @@ function routeLevel(level: Level, words: string[], carried: Carried): Outcome {
 		if (carried.help) {
 			return helpRoute(level.root, level.path);
 		}
+		const site = levelSite(level);
 		const [firstFlag] = carried.flagTokens;
 		if (firstFlag !== undefined) {
-			return unknownFlagErr(level, firstFlag, levelSite(level));
+			return errRoute(
+				"unknown-flag",
+				unknownFlagMessage(level, firstFlag, site),
+				site,
+			);
 		}
 		if (carried.text !== undefined) {
-			return unclaimedTailErr(levelSite(level));
+			return errRoute("unclaimed-tail", unclaimedTailMessage(site), site);
 		}
 		if (words.length === 0) {
 			return helpRoute(level.root, level.path);
@@ -150,7 +146,7 @@ function runRule(
 	carried: Carried,
 ): Outcome {
 	const site = ruleSite(level, rule);
-	const { address, path, form } = site;
+	const { path } = site;
 
 	// A remembered help request wins over payload words and arity errors: it
 	// renders the matched rule's block and stops, before flag resolution.
@@ -158,29 +154,29 @@ function runRule(
 		return helpRoute(level.root, path);
 	}
 
-	// The enum refusal is one sentence whether the line stopped on a dead or
-	// a pending wrong slot.
 	const enumErr = (slot: string | undefined) =>
-		errRoute("enum", `Expected /${form}; got "${slot ?? ""}".`, site);
+		errRoute("enum", enumSlotMessage(site, slot), site);
 	const judged = verdict(rule, rest, carried.flagTokens, carried.reserved);
 	if (judged.kind === "dead") {
 		// A dead state no continuation repairs; the reason picks the error.
 		if (judged.reason === "flags") {
 			const res = judged.resolution;
 			return res.reason === "unknown-flag"
-				? unknownFlagErr(level, res.token, site)
-				: errRoute(res.reason, flagMessage(res), site);
+				? errRoute(
+						"unknown-flag",
+						unknownFlagMessage(level, res.token, site),
+						site,
+					)
+				: errRoute(res.reason, flagValueMessage(site, res), site);
 		}
 		if (judged.reason === "reserved") {
-			// The router cannot know the user's intent, so the default wording is
-			// the plain unknown-input refusal; `reason` is the caller's signal.
 			return unknownInput(level, "reserved");
 		}
 		if (judged.reason === "empty-subject") {
-			return errRoute("empty-subject", `Expected /${form}.`, site);
+			return errRoute("empty-subject", expectedFormMessage(site), site);
 		}
 		if (judged.reason === "arity") {
-			return errRoute("arity", `Too many arguments for /${address}.`, site);
+			return errRoute("arity", tooManyArgsMessage(site), site);
 		}
 		return enumErr(judged.slot);
 	}
@@ -188,7 +184,7 @@ function runRule(
 		// A pending state is an error once the line stops here: the missing
 		// slot is an arity complaint, a wrong trailing word an enum one.
 		return judged.reason === "arity"
-			? errRoute("arity", `Expected /${form}.`, site)
+			? errRoute("arity", expectedFormMessage(site), site)
 			: enumErr(judged.slot);
 	}
 
@@ -197,7 +193,7 @@ function runRule(
 	// other rule the tail would vanish into the run, so the line refuses
 	// at the site where the head terminated.
 	if (carried.text !== undefined && rule.freeform === undefined) {
-		return unclaimedTailErr(site);
+		return errRoute("unclaimed-tail", unclaimedTailMessage(site), site);
 	}
 	return {
 		kind: "run",
@@ -206,55 +202,6 @@ function runRule(
 		flags: judged.flags,
 		text: carried.text,
 	};
-}
-
-/** The default sentences for the two value-shape flag failures. */
-function flagMessage(
-	resolved: Extract<
-		FlagResolution,
-		{ reason: "missing-value" | "empty-value" }
-	>,
-): string {
-	return resolved.reason === "missing-value"
-		? `Flag --${resolved.name} is missing its value; use --${resolved.name}=<value>.`
-		: `Flag --${resolved.name} has an empty value; use --${resolved.name}=<value>.`;
-}
-
-/** Sibling addresses in the unknown-flag sentence before the list becomes noise. */
-const KNOWN_ON_CAP = 3;
-
-/** The unknown-flag error with the sibling enumeration. `flagAcceptors`
- * names every sibling rule whose address re-routes with the offending token typed
- * back — probed as the token itself, so a `values` declarer is enumerated
- * only for the `=value` form and a bool declarer never for it — and each
- * listed address routes back when typed with the token, so the enumerated
- * sentence carries no pointer of its own. No sibling accepts the token: the
- * generic sentence with the rejecting site's pointer. Past the cap: the
- * sentence points at the rejecting level. */
-function unknownFlagErr(level: Level, token: string, site: Site): Outcome {
-	const knownOn = flagAcceptors(level.command, token).map((rule) =>
-		addressOf(rule, level.addr),
-	);
-	if (knownOn.length === 0) {
-		return errRoute("unknown-flag", `Unknown flag ${token}.`, site);
-	}
-	const head = `Unknown flag ${token} for /${site.address}.`;
-	if (knownOn.length > KNOWN_ON_CAP) {
-		return errRoute("unknown-flag", head, site, level.addr);
-	}
-	return errRoute(
-		"unknown-flag",
-		`${head} Known on: ${knownOn.map((addr) => `/${addr}`).join(", ")}.`,
-		site,
-		false,
-	);
-}
-
-/** The refusal for a committed separator on a command with no rule to claim
- * the tail. The sentence matches the unknown-flag default because the offending
- * token is literally `--`; the distinct reason lets callers own the wording. */
-function unclaimedTailErr(site: Site): Outcome {
-	return errRoute("unclaimed-tail", "Unknown flag --.", site);
 }
 
 /** The help outcome for a resolved path: the path passes through so a
@@ -269,21 +216,15 @@ function helpRoute(root: Command, path: string): Outcome {
 }
 
 /** An error route: the rejecting site's route path and grammar form pass
- * through, and the pointer suffix names `pointer` — the site's address by
- * default. `pointer: false` omits the suffix: the enumerated unknown-flag
- * sentence, whose listed addresses are themselves pointers. */
-function errRoute(
-	reason: ErrorReason,
-	message: string,
-	site: Site,
-	pointer: string | false = site.address,
-): Outcome {
+ * through, and the message is the rejection's full default sentence from
+ * `help.ts` — pointer suffix included where the sentence shape calls for it. */
+function errRoute(reason: ErrorReason, message: string, site: Site): Outcome {
 	return {
 		kind: "error",
 		reason,
 		path: site.path,
 		form: site.form,
-		message: pointer === false ? message : `${message} ${pointerFor(pointer)}`,
+		message,
 		level: "error",
 	};
 }

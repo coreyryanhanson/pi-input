@@ -66,8 +66,16 @@ export function formOf(rule: Rule, levelAddr: string): string {
  * before a fallback shadows data of the same name. Takes the command root —
  * a nested group would derive a partial vocabulary and under-refuse. The
  * router refuses a reserved word captured in a positional slot against this
- * full vocabulary; your write gate owns creation-time exclusion beyond it. */
+ * full vocabulary; your write gate owns creation-time exclusion beyond it.
+ *
+ * Memoized per command root: the router calls this per routed line and the
+ * completion walker once per registration, and both read the same immutable
+ * spec — one walk serves both lifetimes. */
+const reservedCache = new WeakMap<Command, ReadonlySet<string>>();
+
 export function reservedLiterals(command: Command): ReadonlySet<string> {
+	const cached = reservedCache.get(command);
+	if (cached !== undefined) return cached;
 	const literals = new Set<string>();
 	const walk = (level: Group): void => {
 		for (const rule of level.rules) {
@@ -79,5 +87,6 @@ export function reservedLiterals(command: Command): ReadonlySet<string> {
 		}
 	};
 	walk(command);
+	reservedCache.set(command, literals);
 	return literals;
 }

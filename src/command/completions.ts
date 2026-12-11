@@ -6,13 +6,8 @@
  */
 
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
-import {
-	classifyTokens,
-	scan,
-	separatorIndex,
-	unescape,
-	type ScanTail,
-} from "./parse.ts";
+import { scan, unescape, type ScanTail } from "./parse.ts";
+import { splitHead } from "./line.ts";
 import { joinRoute, reservedLiterals } from "./derive.ts";
 import {
 	positionalRoom,
@@ -121,12 +116,12 @@ export function argumentCompletions<C extends Command>(
 	return async (prefix: string) => {
 		const { committed, tail } = scan(prefix);
 		// Past a committed separator the region is silent — nothing, including
-		// the file-path fallback, leaks into a freeform tail. See
-		// `separatorIndex` for the submitted-vs-in-progress token asymmetry.
-		if (separatorIndex(committed, tail) !== -1) return null;
-		const { words, flagTokens, help } = classifyTokens(
-			committed.map((token) => token.text),
-		);
+		// the file-path fallback, leaks into a freeform tail. `splitHead` reads
+		// the committed tokens here: the token under the cursor is excluded, so
+		// an uncommitted `--` there is still a flag token being typed and the
+		// popup keeps offering flags.
+		const { words, flagTokens, help, sepAt } = splitHead(committed, tail);
+		if (sepAt !== -1) return null;
 		// A committed `--help` token ends every route: the router never runs a
 		// rule past one, so no continuation reaches `run`. The check reads the
 		// head's tokens only — a `--help` inside a committed tail is tail data

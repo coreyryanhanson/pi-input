@@ -296,7 +296,10 @@ succeeds; a `values` declarer counts only for its `=value` form, a bool declarer
 never for `--name=value`), up to three, each listed address itself a routable
 pointer replacing the trailing one; the enumeration is sentence-shaped, not
 carried data — `Route` gains no field, and a caller overriding the wording
-re-derives the walk from the spec it already holds.
+chooses its own replacement from the `path`/`form`/`reason` the `Route` carries
+(the default `pointer` is exported for the standard suffix); the sibling
+enumeration itself is the default renderer's walk over the spec it already
+holds, not caller-reproducible without the matcher internals.
 
 - Rules are evaluated in order; first match wins. A matched `words` rule owns
   the outcome — success or its own arity/flag error — so a failing words rule

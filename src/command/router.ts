@@ -8,8 +8,15 @@
  * lives in `matching.ts`.
  */
 
-import { rootLevel, settle, verdict, type Level } from "./matching.ts";
-import { splitLine } from "./parse.ts";
+import {
+	flagAcceptors,
+	rootLevel,
+	settle,
+	verdict,
+	type Level,
+} from "./matching.ts";
+import { splitHead } from "./line.ts";
+import { scan } from "./parse.ts";
 import {
 	addressOf,
 	formOf,
@@ -46,8 +53,14 @@ export function route<C extends Command>(
 	raw: string,
 ): Route<CommandPaths<C>> {
 	const reserved = reservedLiterals(command);
-	// The tail is amputated before any rule is consulted.
-	const { words, flagTokens, help, text } = splitLine(raw);
+	const scanned = scan(raw);
+	const { words, flagTokens, help, sepAt } = splitHead(
+		scanned.tokens,
+		scanned.tail,
+	);
+	const sep = scanned.tokens[sepAt];
+	const text =
+		sep === undefined ? undefined : raw.slice(sep.end).replace(/^\s+/, "");
 
 	// The traversal runs on widened `Rule` values, so the path union is
 	// unprovable here; the cast holds because `routeLevel` only ever emits
@@ -72,6 +85,14 @@ interface Carried {
 }
 
 type Outcome = Route<string>;
+
+/** The sibling addresses whose line re-routes with the flag typed back —
+ * the unknown-flag sentence's enumeration, rendered by `help.ts`. */
+function knownOnFor(level: Level, token: string): string[] {
+	return flagAcceptors(level.command, token).map((rule) =>
+		addressOf(rule, level.addr),
+	);
+}
 
 /** The rejecting rule's site. */
 function ruleSite(level: Level, rule: Rule): Site {
@@ -118,7 +139,12 @@ function routeLevel(level: Level, words: string[], carried: Carried): Outcome {
 		if (firstFlag !== undefined) {
 			return errRoute(
 				"unknown-flag",
-				unknownFlagMessage(level, firstFlag, site),
+				unknownFlagMessage(
+					site,
+					firstFlag,
+					knownOnFor(level, firstFlag),
+					level.addr,
+				),
 				site,
 			);
 		}
@@ -164,7 +190,12 @@ function runRule(
 			return res.reason === "unknown-flag"
 				? errRoute(
 						"unknown-flag",
-						unknownFlagMessage(level, res.token, site),
+						unknownFlagMessage(
+							site,
+							res.token,
+							knownOnFor(level, res.token),
+							level.addr,
+						),
 						site,
 					)
 				: errRoute(res.reason, flagValueMessage(site, res), site);

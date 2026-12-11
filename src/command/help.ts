@@ -6,7 +6,6 @@
  */
 
 import { addressOf, bareFormOf, formOf, joinAddr } from "./derive.ts";
-import { flagAcceptors, type FlagResolution, type Level } from "./matching.ts";
 import type { Command, Group, Rule, RuleFlags } from "./spec.ts";
 
 interface ResolvedPath {
@@ -174,13 +173,11 @@ export function tooManyArgsMessage(site: Site): string {
 	return withPointer(`Too many arguments for /${site.address}.`, site.address);
 }
 
-/** The default sentences for the two value-shape flag failures. */
+/** The default sentences for the two value-shape flag failures — the plain
+ * data of the failed resolution, not `matching.ts`'s full type. */
 export function flagValueMessage(
 	site: Site,
-	resolved: Extract<
-		FlagResolution,
-		{ reason: "missing-value" | "empty-value" }
-	>,
+	resolved: { reason: "missing-value" | "empty-value"; name: string },
 ): string {
 	const sentence =
 		resolved.reason === "missing-value"
@@ -192,27 +189,25 @@ export function flagValueMessage(
 /** Sibling addresses in the unknown-flag sentence before the list becomes noise. */
 const KNOWN_ON_CAP = 3;
 
-/** The unknown-flag sentence. `flagAcceptors` names every sibling rule whose
- * address re-routes with the offending token typed back — probed as the token
- * itself, so a `values` declarer is enumerated only for the `=value` form and
- * a bool declarer never for it — and each listed address routes back when
- * typed with the token, so the enumerated sentence carries no pointer of its
- * own. No sibling accepts the token: the generic sentence with the rejecting
- * site's pointer. Past the cap: the sentence points at the rejecting level. */
+/** The unknown-flag sentence. `knownOn` lists the sibling addresses whose
+ * line re-routes with the token typed back (the router derives them from
+ * `matching.ts`'s `flagAcceptors`, probed as the token itself), and each
+ * listed address routes back when typed with the token, so the enumerated
+ * sentence carries no pointer of its own. An empty list: the generic
+ * sentence with the rejecting site's pointer. Past the cap: the sentence
+ * points at the rejecting level, `levelAddr`. */
 export function unknownFlagMessage(
-	level: Level,
-	token: string,
 	site: Site,
+	token: string,
+	knownOn: readonly string[],
+	levelAddr: string,
 ): string {
-	const knownOn = flagAcceptors(level.command, token).map((rule) =>
-		addressOf(rule, level.addr),
-	);
 	if (knownOn.length === 0) {
 		return withPointer(`Unknown flag ${token}.`, site.address);
 	}
 	const head = `Unknown flag ${token} for /${site.address}.`;
 	if (knownOn.length > KNOWN_ON_CAP) {
-		return withPointer(head, level.addr);
+		return withPointer(head, levelAddr);
 	}
 	return `${head} Known on: ${knownOn.map((addr) => `/${addr}`).join(", ")}.`;
 }

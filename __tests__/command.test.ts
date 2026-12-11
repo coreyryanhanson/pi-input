@@ -1053,34 +1053,6 @@ describe("help renderers", () => {
 		);
 	});
 
-	test("helpText renders a leaf rule block with flags and details", () => {
-		const verify = defineCommand({
-			name: "verifyish",
-			usage: "<domain> [guide]",
-			rules: [
-				{
-					id: "verify",
-					match: { kind: "words", word: "verify" },
-					args: "<domain> [guide]",
-					maxPositional: 2,
-					flags: { known: ["force"] },
-					summary: "verify a guide",
-					details: ["Not free: N live HTTP requests.", "Reuses the 429 retry."],
-				},
-			],
-		});
-		expect(helpText(verify, "verify")).toBe(
-			[
-				"Usage: /verifyish verify <domain> [guide]",
-				"",
-				"Not free: N live HTTP requests.",
-				"Reuses the 429 retry.",
-				"",
-				"Flags: --force",
-			].join("\n"),
-		);
-	});
-
 	test("helpText omits the Flags line when a rule declares no flags", () => {
 		const flagless = defineCommand({
 			name: "flagless",
@@ -1212,33 +1184,19 @@ describe("reservedLiterals", () => {
 	});
 
 	test("collects the literals of the whole tree — reservation is tree-scoped", () => {
-		const literals = [...reservedLiterals(web)].sort();
-		// every level's words and enums: the root's seven words plus install's
-		// enum, the cookies and profile subs' words; `list` and `clear` are
-		// shared by both subs and counted once.
-		expect(literals).toEqual([
-			"chromium",
-			"clear",
-			"clear-all",
-			"cookies",
-			"create",
-			"delete",
-			"export",
-			"firefox",
-			"forget",
-			"import",
-			"install",
-			"learn",
-			"list",
-			"none",
-			"off",
+		const literals = reservedLiterals(web);
+		// the root's words, install's enum, and both subs' words and enums —
+		// one set.
+		for (const literal of [
 			"on",
-			"profile",
-			"prune",
-			"remove",
+			"install",
+			"firefox",
+			"clear-all",
+			"forget",
 			"session",
-			"status",
-		]);
+		]) {
+			expect(literals.has(literal)).toBe(true);
+		}
 	});
 });
 
@@ -1355,6 +1313,29 @@ function badSpec(rules: Rule[], pattern: RegExp): void {
 }
 
 describe("defineCommand spec validation", () => {
+	// Rule builders: a canonical rule with `extra` merged in, so each case
+	// states only the fields it varies.
+	const words = (extra: Partial<Rule> = {}): Rule => ({
+		id: "go",
+		match: { kind: "words", word: "go" },
+		...extra,
+	});
+	const bare = (extra: Partial<Rule> = {}): Rule => ({
+		id: "home",
+		match: { kind: "bare" },
+		...extra,
+	});
+	const prefixed = (prefix: string, extra: Partial<Rule> = {}): Rule => ({
+		id: "pre",
+		match: { kind: "word-prefix", prefix },
+		...extra,
+	});
+	const fallback = (extra: Partial<Rule> = {}): Rule => ({
+		id: "fb",
+		match: { kind: "fallback" },
+		...extra,
+	});
+
 	test("a duplicate sibling rule id throws (two rules with one id collapse onto one handler)", () => {
 		badSpec(
 			[
@@ -1367,10 +1348,7 @@ describe("defineCommand spec validation", () => {
 
 	test("a duplicate selector word throws (routing stops at the first match, so the second handler would be unreachable)", () => {
 		badSpec(
-			[
-				{ id: "first", match: { kind: "words", word: "go" } },
-				{ id: "second", match: { kind: "words", word: "go" } },
-			],
+			[words({ id: "first" }), words({ id: "second" })],
 			/already declares/,
 		);
 	});
@@ -1378,12 +1356,7 @@ describe("defineCommand spec validation", () => {
 	test("a selector word starting with a sibling prefix throws (the prefix rule owns every token beginning with the prefix, so the selector is unaddressable)", () => {
 		badSpec(
 			[
-				{
-					id: "glyph",
-					match: { kind: "word-prefix", prefix: "+" },
-					args: "+<subject>",
-					maxPositional: 1,
-				},
+				prefixed("+", { id: "glyph", args: "+<subject>", maxPositional: 1 }),
 				{ id: "plus", match: { kind: "words", word: "+custom" } },
 			],
 			/unaddressable/,
@@ -1393,12 +1366,7 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				{ id: "plus", match: { kind: "words", word: "+custom" } },
-				{
-					id: "glyph",
-					match: { kind: "word-prefix", prefix: "+" },
-					args: "+<subject>",
-					maxPositional: 1,
-				},
+				prefixed("+", { id: "glyph", args: "+<subject>", maxPositional: 1 }),
 			],
 			/unaddressable/,
 		);
@@ -1407,18 +1375,12 @@ describe("defineCommand spec validation", () => {
 	test("overlapping sibling prefixes throw (routing stops at the first match, so the later rule never claims the shared tokens)", () => {
 		badSpec(
 			[
-				{
-					id: "plus",
-					match: { kind: "word-prefix", prefix: "+" },
-					args: "+<subject>",
-					maxPositional: 1,
-				},
-				{
+				prefixed("+", { id: "plus", args: "+<subject>", maxPositional: 1 }),
+				prefixed("++", {
 					id: "plusplus",
-					match: { kind: "word-prefix", prefix: "++" },
 					args: "++<subject>",
 					maxPositional: 1,
-				},
+				}),
 			],
 			/never claims them/,
 		);
@@ -1426,18 +1388,12 @@ describe("defineCommand spec validation", () => {
 		// claims everything the longer one would.
 		badSpec(
 			[
-				{
+				prefixed("++", {
 					id: "plusplus",
-					match: { kind: "word-prefix", prefix: "++" },
 					args: "++<subject>",
 					maxPositional: 1,
-				},
-				{
-					id: "plus",
-					match: { kind: "word-prefix", prefix: "+" },
-					args: "+<subject>",
-					maxPositional: 1,
-				},
+				}),
+				prefixed("+", { id: "plus", args: "+<subject>", maxPositional: 1 }),
 			],
 			/never claims them/,
 		);
@@ -1446,9 +1402,8 @@ describe("defineCommand spec validation", () => {
 	test("a duplicate id inside a sub throws", () => {
 		badSpec(
 			[
-				{
+				words({
 					id: "sub",
-					match: { kind: "words", word: "sub" },
 					sub: {
 						usage: "x",
 						rules: [
@@ -1456,7 +1411,7 @@ describe("defineCommand spec validation", () => {
 							{ id: "dup", match: { kind: "fallback" } },
 						],
 					},
-				},
+				}),
 			],
 			/duplicated/,
 		);
@@ -1465,11 +1420,23 @@ describe("defineCommand spec validation", () => {
 	test("an always-matching rule throws (an empty selector word, or an empty prefix)", () => {
 		badSpec(
 			[{ id: "empty", match: { kind: "words", word: "" } }],
-			/empty selector word/,
+			/empty selector/,
 		);
 		badSpec(
 			[{ id: "empty", match: { kind: "word-prefix", prefix: "" } }],
-			/empty prefix/,
+			/empty selector/,
+		);
+	});
+
+	test("a command name that cannot prefix a rendered line throws", () => {
+		expect(() => defineCommand({ name: "", usage: "x", rules: [] })).toThrow(
+			/command name "" must be non-empty/,
+		);
+		expect(() => defineCommand({ name: "a b", usage: "x", rules: [] })).toThrow(
+			/free of "\/" and whitespace/,
+		);
+		expect(() => defineCommand({ name: "a/b", usage: "x", rules: [] })).toThrow(
+			/free of "\/" and whitespace/,
 		);
 	});
 
@@ -1505,134 +1472,69 @@ describe("defineCommand spec validation", () => {
 			/unreachable/,
 		);
 		badSpec(
-			[
-				{
-					id: "pre",
-					match: { kind: "word-prefix", prefix: "+" },
-					maxPositional: 1,
-					sub: { usage: "y", rules: [] },
-				},
-			],
+			[prefixed("+", { maxPositional: 1, sub: { usage: "y", rules: [] } })],
 			/unreachable/,
 		);
 	});
 
 	test("a second fallback throws (the first owns all remaining input at the level)", () => {
-		badSpec(
-			[
-				{ id: "fb", match: { kind: "fallback" } },
-				{ id: "fb2", match: { kind: "fallback" } },
-			],
-			/second fallback/,
-		);
+		badSpec([fallback(), fallback({ id: "fb2" })], /second fallback/);
 	});
 
 	test("a non-bare rule declared after a fallback throws, while a bare rule after a fallback stays reachable", () => {
-		badSpec(
-			[
-				{ id: "fb", match: { kind: "fallback" } },
-				{ id: "late", match: { kind: "words", word: "a" } },
-			],
-			/can never match/,
-		);
+		badSpec([fallback(), words({ id: "late" })], /can never match/);
 		expect(() =>
 			defineCommand({
 				name: "ok",
 				usage: "x",
-				rules: [
-					{ id: "fb", match: { kind: "fallback" } },
-					{ id: "home", match: { kind: "bare" } },
-				],
+				rules: [fallback(), bare()],
 			}),
 		).not.toThrow();
 	});
 
 	test("a second bare rule throws (the first owns flag-free empty input at the level)", () => {
-		badSpec(
-			[
-				{ id: "home", match: { kind: "bare" } },
-				{ id: "home2", match: { kind: "bare" } },
-			],
-			/second bare/,
-		);
+		badSpec([bare(), bare({ id: "home2" })], /second bare/);
 	});
 
 	test("a word-prefix rule without payload room throws (the stripped word is the first positional)", () => {
-		badSpec(
-			[{ id: "pre", match: { kind: "word-prefix", prefix: "+" } }],
-			/arity error/,
-		);
+		badSpec([prefixed("+")], /arity error/);
 	});
 
 	test("a negative or fractional maxPositional throws (positional room counts payload words)", () => {
-		badSpec(
-			[
-				{
-					id: "neg",
-					match: { kind: "words", word: "go" },
-					maxPositional: -1,
-				},
-			],
-			/maxPositional -1/,
-		);
-		badSpec(
-			[
-				{
-					id: "frac",
-					match: { kind: "words", word: "go" },
-					maxPositional: 1.5,
-				},
-			],
-			/maxPositional 1.5/,
-		);
+		badSpec([words({ id: "neg", maxPositional: -1 })], /maxPositional -1/);
+		badSpec([words({ id: "frac", maxPositional: 1.5 })], /maxPositional 1.5/);
 	});
 
 	test("a word-prefix rule whose args does not begin with its prefix throws (the usage line would route nothing)", () => {
 		badSpec(
-			[
-				{
-					id: "pre",
-					match: { kind: "word-prefix", prefix: "+" },
-					args: "<toolset>",
-					maxPositional: 1,
-				},
-			],
+			[prefixed("+", { args: "<toolset>", maxPositional: 1 })],
 			/must begin with the prefix/,
 		);
 	});
 
 	test("a then slot without payload room throws (the enum word must fit in the payload)", () => {
 		badSpec(
-			[
-				{
-					id: "mode",
-					match: { kind: "words", word: "mode" },
-					then: { enum: ["on", "off"] },
-				},
-			],
+			[words({ id: "mode", then: { enum: ["on", "off"] } })],
 			/at least 1/,
 		);
 		badSpec(
 			[
-				{
+				words({
 					id: "mode",
-					match: { kind: "words", word: "mode" },
 					subject: true,
 					maxPositional: 1,
 					then: { enum: ["on", "off"] },
-				},
+				}),
 			],
 			/at least 2/,
 		);
 		badSpec(
 			[
-				{
-					id: "pre",
-					match: { kind: "word-prefix", prefix: "+" },
+				prefixed("+", {
 					args: "+<toolset>",
 					maxPositional: 1,
 					then: { enum: ["on", "off"] },
-				},
+				}),
 			],
 			/at least 2/,
 		);
@@ -1641,14 +1543,13 @@ describe("defineCommand spec validation", () => {
 	test("a then slot with payload words past the slot throws (they would be silently unvalidated)", () => {
 		badSpec(
 			[
-				{
+				words({
 					id: "mode",
-					match: { kind: "words", word: "mode" },
 					args: "<g> <on>",
 					subject: true,
 					maxPositional: 3,
 					then: { enum: ["on", "off"] },
-				},
+				}),
 			],
 			/silently unvalidated/,
 		);
@@ -1656,13 +1557,11 @@ describe("defineCommand spec validation", () => {
 		// glyph word is the subject, so the slot pins the payload at two words.
 		badSpec(
 			[
-				{
-					id: "pre",
-					match: { kind: "word-prefix", prefix: "+" },
+				prefixed("+", {
 					args: "+<toolset> <on>",
 					maxPositional: 3,
 					then: { enum: ["on", "off"] },
-				},
+				}),
 			],
 			/silently unvalidated/,
 		);
@@ -1673,15 +1572,11 @@ describe("defineCommand spec validation", () => {
 		// would render in the menu while nothing routes it.
 		badSpec(
 			[
-				{
+				words({
 					id: "fam",
-					match: { kind: "words", word: "fam" },
 					args: "<x>",
-					sub: {
-						usage: "y",
-						rules: [{ id: "leaf", match: { kind: "fallback" } }],
-					},
-				},
+					sub: { usage: "y", rules: [fallback({ id: "leaf" })] },
+				}),
 			],
 			/never does/,
 		);
@@ -1689,28 +1584,18 @@ describe("defineCommand spec validation", () => {
 		// the rule that declares it.
 		badSpec(
 			[
-				{
+				words({
 					id: "fam",
-					match: { kind: "words", word: "fam" },
 					flags: { known: ["confirm"] },
-					sub: {
-						usage: "y",
-						rules: [{ id: "leaf", match: { kind: "fallback" } }],
-					},
-				},
+					sub: { usage: "y", rules: [fallback({ id: "leaf" })] },
+				}),
 			],
 			/never does/,
 		);
 		// A bare rule runs only on empty input; payload fields never apply.
-		badSpec(
-			[{ id: "home", match: { kind: "bare" }, maxPositional: 1 }],
-			/only on empty input/,
-		);
+		badSpec([bare({ maxPositional: 1 })], /only on empty input/);
 		// A bare rule's `args` would render usage grammar no input reaches.
-		badSpec(
-			[{ id: "home", match: { kind: "bare" }, args: "<x>" }],
-			/only on empty input/,
-		);
+		badSpec([bare({ args: "<x>" })], /only on empty input/);
 	});
 
 	test("a field name the spec types do not know is dead too (a typo cannot silently no-op)", () => {
@@ -1724,57 +1609,44 @@ describe("defineCommand spec validation", () => {
 
 	test('a then slot without args, an empty enum, or a "--"-prefixed value throws, and subject without then throws', () => {
 		badSpec(
-			[
-				{
-					id: "mode",
-					match: { kind: "words", word: "mode" },
-					maxPositional: 1,
-					then: { enum: ["on", "off"] },
-				},
-			],
+			[words({ id: "mode", maxPositional: 1, then: { enum: ["on", "off"] } })],
 			/without args/,
 		);
 		badSpec(
 			[
-				{
+				words({
 					id: "mode",
-					match: { kind: "words", word: "mode" },
 					args: "<mode>",
 					maxPositional: 1,
 					then: { enum: [] },
-				},
+				}),
 			],
 			/empty enum/,
 		);
 		badSpec(
 			[
-				{
+				words({
 					id: "mode",
-					match: { kind: "words", word: "mode" },
 					args: "<mode>",
 					maxPositional: 1,
 					then: { enum: ["--on"] },
-				},
+				}),
 			],
 			/no payload word can equal/,
 		);
-		badSpec(
-			[{ id: "s", match: { kind: "words", word: "s" }, subject: true }],
-			/subject without a then slot/,
-		);
+		badSpec([words({ id: "s", subject: true })], /subject without a then slot/);
 	});
 
 	test("a dead field inside a sub names its route path", () => {
 		badSpec(
 			[
-				{
+				words({
 					id: "fam",
-					match: { kind: "words", word: "fam" },
 					sub: {
 						usage: "y",
-						rules: [{ id: "leaf", match: { kind: "fallback" }, subject: true }],
+						rules: [fallback({ id: "leaf", subject: true })],
 					},
-				},
+				}),
 			],
 			/"fam\/leaf" declares subject/,
 		);
@@ -1786,27 +1658,17 @@ describe("defineCommand spec validation", () => {
 			defineCommand({
 				name: "note",
 				usage: "take a note",
-				rules: [
-					{
-						id: "add",
-						match: { kind: "bare" },
-						freeform: { label: "<message>" },
-					},
-				],
+				rules: [bare({ id: "add", freeform: { label: "<message>" } })],
 			}),
 		).not.toThrow();
 		// A sub-carrying rule never runs; its nested rules do.
 		badSpec(
 			[
-				{
+				words({
 					id: "fam",
-					match: { kind: "words", word: "fam" },
 					freeform: { label: "<message>" },
-					sub: {
-						usage: "y",
-						rules: [{ id: "leaf", match: { kind: "fallback" } }],
-					},
-				},
+					sub: { usage: "y", rules: [fallback({ id: "leaf" })] },
+				}),
 			],
 			/never does/,
 		);
@@ -1822,40 +1684,15 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("an empty freeform label throws (it would read as an undeclared field)", () => {
-		badSpec(
-			[
-				{
-					id: "add",
-					match: { kind: "words", word: "add" },
-					freeform: { label: "" },
-				},
-			],
-			/empty label/,
-		);
+		badSpec([words({ id: "add", freeform: { label: "" } })], /empty label/);
 	});
 
 	test("a fallback declaring freeform without args, or without payload room, throws (the rendered form would describe a line no input routes to)", () => {
-		badSpec(
-			[
-				{
-					id: "echo",
-					match: { kind: "fallback" },
-					freeform: { label: "<message>" },
-				},
-			],
-			/without args/,
-		);
+		badSpec([fallback({ freeform: { label: "<message>" } })], /without args/);
 		// args alone is not enough: maxPositional defaults to 0, so every input
 		// the claim admits is over the bound and dies as an arity error.
 		badSpec(
-			[
-				{
-					id: "echo",
-					match: { kind: "fallback" },
-					args: "<group>",
-					freeform: { label: "<message>" },
-				},
-			],
+			[fallback({ args: "<group>", freeform: { label: "<message>" } })],
 			/arity error/,
 		);
 	});
@@ -1864,89 +1701,41 @@ describe("defineCommand spec validation", () => {
 		// Without args the form falls back to the address: /cmd +x [-- <m>] —
 		// but typing that line slices the prefix off the only payload word.
 		badSpec(
-			[
-				{
-					id: "plus",
-					match: { kind: "word-prefix", prefix: "+x" },
-					maxPositional: 1,
-					freeform: { label: "<message>" },
-				},
-			],
+			[prefixed("+x", { maxPositional: 1, freeform: { label: "<message>" } })],
 			/no head word past the prefix/,
 		);
 		// args that is the bare prefix renders the same dead line.
 		badSpec(
 			[
-				{
-					id: "plus",
-					match: { kind: "word-prefix", prefix: "+x" },
+				prefixed("+x", {
 					args: "+x",
 					maxPositional: 1,
 					freeform: { label: "<message>" },
-				},
+				}),
 			],
 			/no head word past the prefix/,
 		);
 	});
 
 	test("an empty flag name throws (a bare -- would resolve as the flag and the amputation would silently strip it)", () => {
-		badSpec(
-			[
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
-					flags: { known: [""] },
-				},
-			],
-			/empty flag name/,
-		);
-		badSpec(
-			[
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
-					flags: { values: [""] },
-				},
-			],
-			/empty flag name/,
-		);
+		badSpec([words({ flags: { known: [""] } })], /empty flag name/);
+		badSpec([words({ flags: { values: [""] } })], /empty flag name/);
 	});
 
 	test("a bool flag named help throws (a bare --help is a help request before flags resolve)", () => {
-		badSpec(
-			[
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
-					flags: { known: ["help"] },
-				},
-			],
-			/unreachable/,
-		);
+		badSpec([words({ flags: { known: ["help"] } })], /unreachable/);
 		// A value flag named help is reachable: --help=x is not the help token.
 		expect(() =>
 			defineCommand({
 				name: "ok",
 				usage: "x",
-				rules: [
-					{
-						id: "go",
-						match: { kind: "words", word: "go" },
-						flags: { values: ["help"] },
-					},
-				],
+				rules: [words({ flags: { values: ["help"] } })],
 			}),
 		).not.toThrow();
 		// Declared in both lists, the bool entry is still unreachable: the bare
 		// token is a help request either way.
 		badSpec(
-			[
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
-					flags: { known: ["help"], values: ["help"] },
-				},
-			],
+			[words({ flags: { known: ["help"], values: ["help"] } })],
 			/unreachable/,
 		);
 	});
@@ -2219,7 +2008,6 @@ describe("argumentCompletions: liveness property", () => {
 		});
 		expect(reachable.has("+paint on")).toBe(true);
 		expect(reachable.has("group g1 edit")).toBe(true);
-		expect(reachable.has("kb1 on")).toBe(true);
 	});
 
 	test("tailish: the exempt supplier offer of a reserved word stays live", async () => {

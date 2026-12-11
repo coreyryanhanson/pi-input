@@ -12,6 +12,7 @@ import { joinRoute } from "./derive.ts";
 import {
 	isSubjectShaped,
 	positionalRoom,
+	selectorOf,
 	type Command,
 	type Group,
 	type Handler,
@@ -57,6 +58,13 @@ export type Handlers<C extends Command, Ctx> = Record<
  * invariants routing and the path derivation rely on.
  */
 export function defineCommand<const C extends Command>(spec: C): C {
+	// assertSpec's messages carry the name as their `(name)` prefix, so the
+	// name is checked first — an invalid one would make every prefix lie.
+	if (spec.name === "" || /[\s/]/.test(spec.name)) {
+		throw new Error(
+			`pi-input/command: command name "${spec.name}" must be non-empty and free of "/" and whitespace — the name prefixes every rendered pointer and usage line, and a slash or space breaks them`,
+		);
+	}
 	assertSpec(spec, spec.name);
 	return spec;
 }
@@ -144,20 +152,13 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 		if (rule.match.kind === "word-prefix") {
 			prefixes.push({ prefix: rule.match.prefix, id: rule.id });
 		}
-		if (rule.match.kind === "words" && rule.match.word === "") {
+		const selector = selectorOf(rule);
+		if (selector === "") {
 			fail(
-				`rule "${at(rule.id)}" declares an empty selector word, which would match every input`,
+				`rule "${at(rule.id)}" declares an empty selector, which would match every input`,
 			);
 		}
-		if (rule.match.kind === "word-prefix" && rule.match.prefix === "") {
-			fail(
-				`rule "${at(rule.id)}" declares an empty prefix, which would match every input`,
-			);
-		}
-		if (
-			(rule.match.kind === "words" && rule.match.word.startsWith("--")) ||
-			(rule.match.kind === "word-prefix" && rule.match.prefix.startsWith("--"))
-		) {
+		if (selector !== undefined && selector.startsWith("--")) {
 			fail(
 				`rule "${at(rule.id)}" declares a "--"-prefixed selector — every "--"-prefixed token is classified as a flag or a help request before selectors match, so the rule could never match`,
 			);

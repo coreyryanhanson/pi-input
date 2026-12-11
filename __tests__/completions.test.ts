@@ -1,10 +1,10 @@
 import { completionValue } from "../src/command/emit.ts";
-import { scan, tokenize, type ScanTail } from "../src/command/parse.ts";
+import { scan, type ScanTail } from "../src/command/parse.ts";
 import { describe, expect, test } from "vitest";
 
 // ---------------------------------------------------------------------------
 // Tail state — the completion-position view of one prefix, read from the same
-// scan `tokenize` wraps. One row per tail kind plus the recovery edges; the
+// scan pass. One row per tail kind plus the recovery edges; the
 // tokenizer's full fixture table lives in `parse.test.ts`.
 // ---------------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ describe("scan tail", () => {
 
 // ---------------------------------------------------------------------------
 // Value assembly — the completed line for one candidate, asserted exactly and
-// round-tripped through tokenize, so a value that never tokenizes to the
+// round-tripped through `scan`, so a value that never tokenizes to the
 // intended arguments cannot pass. One row per assembly branch: the trailing
 // space, quoting and escaping, both incomplete-token shapes (no trailing
 // space), and each boundary's separator rule.
@@ -171,7 +171,10 @@ describe("completionValue", () => {
 			const assembled = completionValue(prefix, candidate, boundary, openEnded);
 			expect(assembled, "value").toEqual(value);
 			// The committed line must tokenize to the intended arguments.
-			expect(tokenize(assembled), "tokenized").toEqual(tokens);
+			expect(
+				scan(assembled).tokens.map((t) => t.text),
+				"tokenized",
+			).toEqual(tokens);
 		},
 	);
 });

@@ -9,9 +9,6 @@ extension repeats.
 extension imports. Your extension owns the command semantics, the status output,
 and the user-facing surfaces.
 
-> **Status:** `0.1.0` is feature-complete and unpublished — it publishes after
-> the consumer migrations (see PLAN-pi-input-migration.md §11).
-
 ---
 
 ## Install
@@ -71,11 +68,8 @@ the shared import — a new `/foo` command adds only its command semantics.
 ```ts
 import { defineCommand, defineGroup, route, Handlers } from "pi-input/command";
 
-// Sub-groups are declared with defineGroup, the const-generic counterpart of
-// defineCommand: it keeps the rule ids and match kinds literal, which the
-// path derivation (`CommandPaths`, `Handlers`) is computed from. A group
-// declared as a plain const or annotated `: Group` widens those to `string`
-// and silently loses the path-type guarantee.
+// Sub-groups use defineGroup: the const type parameter keeps rule ids and
+// match kinds literal, which the path derivation (`CommandPaths`) computes from.
 const cookies = defineGroup({
 	usage: "list | clear [--confirm]",
 	rules: [
@@ -144,15 +138,7 @@ unknown-flag error. Quote stripping is lexical, so `"--x"` is the same flag
 token as `--x`; a value containing a space must quote the whole flag token
 (`"--code=a b"` — `--code="a b"` yields the value `"a` plus a stray `b"`).
 `--`-shaped payloads — realistically file paths — are addressed with the
-`./name` convention or an absolute path, neither of which starts with `--`. A
-`--` token is the freeform separator where a rule declares a freeform tail (see
-the freeform tail section) — a quoted `"--"` counts, the same token the flag
-rules would refuse, since the tokenizer strips quotes; anywhere else the line
-refuses with the `Unknown flag --.` sentence and the `unclaimed-tail` reason. A
-`--` inside an unterminated quote is the exception: the recovery re-reads it as
-text, so it reaches flag resolution and refuses as `unknown-flag` — the same
-sentence, the other reason. Help must be requested before the separator —
-`--help` after it is tail text.
+`./name` convention or an absolute path, neither of which starts with `--`.
 
 ### Closed verb slots (`then`)
 
@@ -193,13 +179,14 @@ rule declaring it is what makes the sole-word shape (`/note -- body`) reachable
 begins where `--` says, composition is structural: `maxPositional`, `subject`
 and a `then` slot judge the pre-separator payload only.
 
-The separator is exclusive: a `--` token commits the line to a freeform claim,
-so on a command where no rule declares `freeform` the line refuses —
-`Unknown flag --.` with the `unclaimed-tail` reason, at the site where the head
-terminates (a `--` inside an unterminated quote is the exception — it refuses as
-`unknown-flag`; see Flags) — instead of misrouting or silently dropping the
-tail. `--help` in the head still wins at every tier; a `--help` appearing only
-after the separator is tail text, and the line refuses on such a command.
+The separator is exclusive: a `--` token — a quoted `"--"` counts, the tokenizer
+strips quotes — commits the line to a freeform claim, so on a command where no
+rule declares `freeform` the line refuses — `Unknown flag --.` with the
+`unclaimed-tail` reason, at the site where the head terminates (a `--` inside an
+unterminated quote is the exception — it refuses as `unknown-flag`) — instead of
+misrouting or silently dropping the tail. `--help` in the head still wins at
+every tier; a `--help` appearing only after the separator is tail text, and the
+line refuses on such a command.
 
 ### Dispatch
 
@@ -234,11 +221,9 @@ if (r.kind === "run") {
 ```
 
 A run of a rule that declares a freeform tail carries `text` — the raw remainder
-after the `--` separator (see the freeform tail section).
-
-Help routes carry the matched level's route-form `path` (`""` at the command
-root), so a caller overriding the wording re-renders the right block with
-`helpText(command, r.path)` and branches per family, like error routes.
+after the `--` separator (see the freeform tail section). A help route carries
+the matched level's route-form `path` (`""` at the command root), so an
+overriding caller re-renders the right block with `helpText(command, r.path)`.
 
 Error routes carry a structural `reason` (`unknown-flag`, `unclaimed-tail`,
 `missing-value`, `empty-value`, `arity`, `enum`, `empty-subject`,
@@ -289,8 +274,7 @@ All read the same spec, so help cannot drift from dispatch:
   tree: every declared `word` plus every `then` enum value, at every level (the
   root and all nested `sub`s), for data-creation-time validation. Reservation is
   tree-scoped — takes the command for the full vocabulary the router enforces
-  against. The router refuses a reserved word captured in a positional slot;
-  your write gate owns creation-time exclusion beyond that.
+  against.
 
 Renderer paths are the route path: rule ids `/`-joined without the command name
 (`cookies/remove`), omitted for the root — the same form `Route.path` and

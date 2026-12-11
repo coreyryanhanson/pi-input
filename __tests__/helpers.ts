@@ -11,7 +11,7 @@ import {
 	type Group,
 	type Route,
 } from "../src/command/index.ts";
-import { tokenize } from "../src/command/parse.ts";
+import { scan } from "../src/command/parse.ts";
 import { joinAddr } from "../src/command/derive.ts";
 import { expect } from "vitest";
 
@@ -175,7 +175,9 @@ export async function sweepLiveness<C extends Command>(
 				// above already covered this line. Everything else terminates:
 				// word positions are arity-bounded, and a committed --help ends
 				// every route.
-				const flagTokens = tokenize(line).filter((t) => t.startsWith("--"));
+				const flagTokens = scan(line)
+					.tokens.map((t) => t.text)
+					.filter((t) => t.startsWith("--"));
 				if (new Set(flagTokens).size === flagTokens.length) {
 					visited.add(line);
 					// The next prefix is the completed value — trailing space

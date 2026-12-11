@@ -121,7 +121,6 @@ function flagSummary(flags: RuleFlags): string {
 	return parts.join(", ");
 }
 
-/** The standard error pointer sentence for a typed address. */
 function pointerFor(address: string): string {
 	return `See: /${address} --help.`;
 }

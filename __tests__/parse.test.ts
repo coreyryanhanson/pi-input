@@ -1,5 +1,10 @@
-import { escape, tokenize, unescape } from "../src/command/parse.ts";
+import { escape, scan, unescape } from "../src/command/parse.ts";
 import { describe, expect, test } from "vitest";
+
+/** The token-text view of `scan` — the shape the conformance rule is stated
+ * against. */
+const tokenize = (raw: string): string[] =>
+	scan(raw).tokens.map((token) => token.text);
 
 /**
  * A frozen copy of pi's tokenizer. This suite is differential against it

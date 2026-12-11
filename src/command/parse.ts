@@ -1,7 +1,9 @@
 /**
  * The command-argument tokenizer for `pi-input/command`.
  *
- * Conformance rule: `tokenize(raw)` deep-equals pi's `parseCommandArgs(raw)`
+ * Conformance rule: the token texts `scan` yields —
+ * `scan(raw).tokens.map((t) => t.text)` — deep-equal pi's
+ * `parseCommandArgs(raw)`
  * (`pi/packages/coding-agent/src/core/prompt-templates.ts`) for every input.
  * pi itself is not a dependency and its exports map blocks deep imports, so
  * parity is pinned in CI by the frozen port of pi's tokenizer and the
@@ -9,16 +11,9 @@
  *
  * `scan` is the same lexer with spans and tail state: the completion walker
  * reads the committed tokens and the raw tail — the token under the cursor
- * and its quote state — from the one pass `tokenize` wraps. The escaping
- * rule exists here and only here, stated once as the `escape`/`unescape`
- * pair below; everything that assembles or filters quoted text consumes it.
- *
- * The entry split lives here too: `classifyTokens` sorts a token run into
- * words, flags and a help request, `separatorIndex` locates the freeform
- * separator, and `splitLine` cuts a raw line into the routed head and the
- * freeform tail — the submitted-text entry, whose reading `route` alone
- * consumes; the completer composes the primitives itself, because it needs
- * the spans and tail state the submitted split discards.
+ * and its quote state — from the one pass. The escaping rule exists here and
+ * only here, stated once as the `escape`/`unescape` pair below; everything
+ * that assembles or filters quoted text consumes it.
  */
 
 /** One lexed token: the dequoted logical text plus `end`, one past the
@@ -59,8 +54,8 @@ interface Scan {
 	 * quote is open there, everything the recovery re-read pushed inside the
 	 * quote region; at a boundary it is every token. */
 	committed: SpanToken[];
-	/** Every token the raw text yields — the recovered view `tokenize`
-	 * returns, with the tail's in-progress token pushed at the end. */
+	/** Every token the raw text yields, with the tail's in-progress token
+	 * pushed at the end. */
 	tokens: SpanToken[];
 	/** The tail state at the raw end. */
 	tail: ScanTail;
@@ -179,14 +174,6 @@ export function escape(text: string, quote: string): string {
  * branch. */
 export function unescape(text: string, quote: string): string {
 	return text.replaceAll(`\\${quote}`, quote);
-}
-
-/** Split a raw command string into the dequoted texts of the tokens `scan`
- * lexes — the pi-shape view of the one grammar `scan` documents. Kept as the
- * function the pi-parity conformance claim in `parse.test.ts` is stated
- * against; module code reads `scan` directly. */
-export function tokenize(raw: string): string[] {
-	return scan(raw).tokens.map((token) => token.text);
 }
 
 /** The shared `--`/`--help` classification of a token run: a bare `--help`

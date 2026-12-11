@@ -144,6 +144,14 @@ export function isSubjectShaped(rule: Rule): boolean {
 	return rule.subject === true || rule.match.kind === "word-prefix";
 }
 
+/** The word or prefix a rule's match claims, `undefined` for fallback and
+ * bare rules — the string validation checks for emptiness and `--` clashes. */
+export function selectorOf(rule: Rule): string | undefined {
+	if (rule.match.kind === "words") return rule.match.word;
+	if (rule.match.kind === "word-prefix") return rule.match.prefix;
+	return undefined;
+}
+
 /** How many payload words the rule accepts beyond its selector word. */
 export function positionalRoom(rule: Rule): number {
 	return rule.maxPositional ?? 0;

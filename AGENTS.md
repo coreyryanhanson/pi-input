@@ -40,7 +40,8 @@ and comes with a call-site census. The seam test comes first: duplication
 counting is only ever the second gate. Error and notice vocabulary stays
 caller-owned; only structural helpers (pointer, usage, level, route `reason`
 codes) are shared. A deterministic default renderer generalized from the spec is
-a permissible future addition under this bar.
+admitted under this bar; wording stays caller-owned (overrides win, defaults are
+the fallback).
 
 ## Where common libraries can be found
 

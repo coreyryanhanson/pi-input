@@ -1,4 +1,4 @@
-import { completionValue } from "../src/command/completions.ts";
+import { completionValue } from "../src/command/emit.ts";
 import { scan, tokenize, type ScanTail } from "../src/command/parse.ts";
 import { describe, expect, test } from "vitest";
 

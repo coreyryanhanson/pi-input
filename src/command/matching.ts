@@ -1,12 +1,14 @@
 /**
- * The command matching shared by dispatch and completion: how a token run
- * classifies (`classifyTokens`), how a rule claims the words at its level
- * and whether the claimed rule descends or runs (`settle`), the
- * one run-a-rule verdict both consumers read in the same order (`verdict`:
- * positional judgment, then flag resolution), and how carried flags resolve
- * against a rule (`resolveFlags`). The router and the completion walker both
- * read this one home, so they cannot drift. It owns structure only — reasons
- * are codes; the sentences live with the router's renderers.
+ * The command matching shared by dispatch and completion: how a rule claims
+ * the words at its level and whether the claimed rule descends or runs
+ * (`settle`), the one run-a-rule verdict both consumers read in the same
+ * order (`verdict`: positional judgment, then flag resolution), how carried
+ * flags resolve against a rule (`resolveFlags`), the reserved-word exemption
+ * the judge applies (`reservedExempt`), and the offer test the completer
+ * reads (`acceptsWord`). The router and the completion walker both read this
+ * one home, so they cannot drift. It sees structure only — the raw line was
+ * already split and classified by `parse.ts`; reasons are codes, and the
+ * sentences live with the router's renderers.
  */
 
 import {
@@ -16,25 +18,6 @@ import {
 	positionalRoom,
 } from "./spec.ts";
 import type { Command, Flags, Group, Rule } from "./spec.ts";
-
-/** The shared `--`/`--help` classification of a token run: a bare `--help`
- * token is a help request, any other `--`-prefixed token is a flag, and the
- * rest are words. The router and the completion walker both read it. */
-export function classifyTokens(tokens: readonly string[]): {
-	words: string[];
-	flagTokens: string[];
-	help: boolean;
-} {
-	let help = false;
-	const words: string[] = [];
-	const flagTokens: string[] = [];
-	for (const token of tokens) {
-		if (token === "--help") help = true;
-		else if (token.startsWith("--")) flagTokens.push(token);
-		else words.push(token);
-	}
-	return { words, flagTokens, help };
-}
 
 export interface Level {
 	/** The root command — renderers resolve display paths against it. */
@@ -107,7 +90,7 @@ function claim(
 }
 
 /** The one select-and-descend step the router and the completion walker
- * share, so their level loops cannot drift: scan `level`'s rules in
+ * share: scan `level`'s rules in
  * declaration order, first claim wins (`claim`), and return what the claimed
  * rule does — a leaf rule runs its payload, a words rule carrying `sub`
  * descends to the child level with the words after its selector (`sub`
@@ -142,26 +125,59 @@ export function settle(
 	return undefined;
 }
 
-/** The positional verdict for a rule and a committed payload — the judgment
- * `verdict` wraps; `pending` states are errors if the line stopped here but
- * live for completion: the user can still type the missing or replacement
- * word. `dead` states no continuation repairs. */
-type Judgment =
-	| { kind: "run"; args: string[]; slotAt: number | undefined }
+/** The judge's refusal states: `pending` is an error if the line stopped
+ * here but live for completion — the user can still type the missing or
+ * replacement word — and `dead` states no continuation repairs. One place to
+ * widen when a refusal reason is added. */
+type Refusal =
 	| {
 			kind: "pending";
 			args: string[];
-			slotAt: number | undefined;
 			reason: "arity" | "enum";
 			slot: string | undefined;
 	  }
 	| {
 			kind: "dead";
-			reason: "empty-subject" | "arity" | "enum";
+			reason: "empty-subject" | "arity" | "enum" | "reserved";
 			slot: string | undefined;
 	  };
 
-function judge(rule: Rule, payload: string[]): Judgment {
+/** The positional verdict for a rule and a committed payload — the judgment
+ * `verdict` wraps with flag resolution. */
+type Judgment = Refusal | { kind: "run"; args: string[] };
+
+/** The payload index the `then` branch validates as the enum word — unlike
+ * the settled slot index (`spec.ts`'s `slotIndex`), where the enum finally
+ * sits in `args`, this moves as words commit, so at a partial payload the
+ * final word is still the repairable enum mismatch. Undefined without a
+ * `then` slot. */
+function enumWordIndex(
+	rule: Rule,
+	payload: readonly string[],
+): number | undefined {
+	if (rule.then === undefined) return undefined;
+	return isSubjectShaped(rule) ? 1 : payload.length - 1;
+}
+
+/** Whether the payload word at `index` is exempt from the reserved-word
+ * refusal — the two structural exemptions the judge applies: a word-prefix
+ * rule's glyph-prefixed subject (the token claims its prefix rule, so it
+ * can never be mistaken for a bare spec word) and the word the `then`
+ * branch validates as the slot (declared grammar, not supplier data). */
+function reservedExempt(
+	rule: Rule,
+	payload: readonly string[],
+	index: number,
+): boolean {
+	if (rule.match.kind === "word-prefix" && index === 0) return true;
+	return enumWordIndex(rule, payload) === index;
+}
+
+function judge(
+	rule: Rule,
+	payload: string[],
+	reserved: ReadonlySet<string>,
+): Judgment {
 	const maxPositional = positionalRoom(rule);
 	// A word-prefix rule's stripped word is its subject: the first payload
 	// word, which handlers receive and maxPositional counts.
@@ -179,75 +195,60 @@ function judge(rule: Rule, payload: string[]): Judgment {
 		subject === undefined
 			? payload.slice(0, maxPositional)
 			: [subject, ...payload.slice(1, maxPositional)];
-	if (rule.then === undefined) {
-		return { kind: "run", args, slotAt: undefined };
-	}
-	// The enum word follows the stripped subject either way.
 	const subjectShaped = isSubjectShaped(rule);
-	const slotAt = subjectShaped ? 1 : maxPositional - 1;
+	// A reserved word captured in a supplier slot is always dead — never
+	// pending, nothing repairs it. The glyph subject and the word the enum
+	// branch validates are grammar, not data: `reservedExempt`'s exemptions.
+	for (const [index, word] of payload.entries()) {
+		if (!reservedExempt(rule, payload, index) && reserved.has(word)) {
+			return { kind: "dead", reason: "reserved", slot: undefined };
+		}
+	}
+	if (rule.then === undefined) {
+		return { kind: "run", args };
+	}
 	const missingSlot = args.length === 0 || (subjectShaped && args.length === 1);
 	if (missingSlot) {
 		return rule.then.optional
-			? { kind: "run", args, slotAt }
-			: { kind: "pending", args, slotAt, reason: "arity", slot: undefined };
+			? { kind: "run", args }
+			: { kind: "pending", args, reason: "arity", slot: undefined };
 	}
 	const slot = subjectShaped ? args[1] : args.at(-1);
 	if (slot === undefined || !rule.then.enum.includes(slot)) {
-		// Without a subject the slot is the trailing word and moves as further
-		// words commit — a wrong word there is still repairable while payload
-		// room remains; with a subject the slot is fixed.
 		return !subjectShaped && payload.length < maxPositional
-			? { kind: "pending", args, slotAt, reason: "enum", slot }
+			? { kind: "pending", args, reason: "enum", slot }
 			: { kind: "dead", reason: "enum", slot };
 	}
-	return { kind: "run", args, slotAt };
+	return { kind: "run", args };
 }
 
-/** The one verdict for a claimed rule and its input, consumed by both the
- * router and the completer in the order both apply it: the positional
- * judgment first — a dead or pending state answers before flags, the router
- * rendering it as its error and the completer reading it as liveness — then
- * the carried flags resolve. `dead` covers flag rejection too (`reason:
- * "flags"`, carrying the structural failure for the router's message);
- * `pending` states are errors if the line stopped here but live for
- * completion: the user can still type the missing or replacement word. */
-export type Verdict =
-	| {
-			kind: "dead";
-			reason: "empty-subject" | "arity" | "enum";
-			slot: string | undefined;
-	  }
+/** The verdict for a claimed rule and its input, consumed by the router and
+ * the completer in the order both apply it: the positional judgment first —
+ * a refusal answers before flags — then the carried flags resolve. Beyond
+ * `Refusal`'s arms, flag rejection is a `dead` with reason `"flags"`, and a
+ * run carries the resolved `flags`. */
+type Verdict =
+	| Refusal
 	| {
 			kind: "dead";
 			reason: "flags";
 			resolution: Exclude<FlagResolution, { ok: true }>;
 	  }
-	| {
-			kind: "pending";
-			reason: "arity" | "enum";
-			args: string[];
-			slotAt: number | undefined;
-			slot: string | undefined;
-	  }
-	| { kind: "run"; args: string[]; slotAt: number | undefined; flags: Flags };
+	| { kind: "run"; args: string[]; flags: Flags };
 
 export function verdict(
 	rule: Rule,
 	payload: string[],
 	flagTokens: readonly string[],
+	reserved: ReadonlySet<string>,
 ): Verdict {
-	const judged = judge(rule, payload);
+	const judged = judge(rule, payload, reserved);
 	if (judged.kind !== "run") return judged;
 	const resolved = resolveFlags(rule, flagTokens);
 	if (!resolved.ok) {
 		return { kind: "dead", reason: "flags", resolution: resolved };
 	}
-	return {
-		kind: "run",
-		args: judged.args,
-		slotAt: judged.slotAt,
-		flags: resolved.flags,
-	};
+	return { kind: "run", args: judged.args, flags: resolved.flags };
 }
 
 /** The rule the line's verdict comes from when `rule` claims the committed
@@ -256,6 +257,53 @@ export function verdict(
  * there. `undefined` for a sub level with no bare rule. */
 export function claimerOf(rule: Rule): Rule | undefined {
 	return rule.sub === undefined ? rule : bareRule(rule.sub);
+}
+
+/** Whether a rule keeps flag tokens routable: with no flags committed there
+ * is nothing to reject, and an absent claimer — a sub level with no bare
+ * rule — leaves the router's stop-here verdict `unknown-flag`, so nothing is
+ * routable. Dispatch and the completion walker share this answer. */
+export function acceptsFlags(
+	rule: Rule | undefined,
+	flagTokens: readonly string[],
+): boolean {
+	return (
+		flagTokens.length === 0 ||
+		(rule !== undefined && resolveFlags(rule, flagTokens).ok)
+	);
+}
+
+/** The rules at `group`'s level whose address re-routes with `flag` typed
+ * back: the `words` and `bare` rules whose claimer resolves the token — for
+ * a `sub`, the nested bare rule its address routes to. A `fallback` and a
+ * `word-prefix` rule never accept: the fallback's address plus the token
+ * re-raises the unknown-flag refusal (flags-only input dies at the level
+ * before fallback matching), and a prefix rule's address alone is an
+ * empty-subject refusal (the subject rides the glyph). */
+export function flagAcceptors(group: Group, token: string): Rule[] {
+	return group.rules.filter(
+		(rule) =>
+			(rule.match.kind === "words" || rule.match.kind === "bare") &&
+			acceptsFlags(claimerOf(rule), [token]),
+	);
+}
+
+/** Whether the judge accepts `word` as the payload's next word at this rule
+ * — the completer's offer test, so a candidate is offered iff the router
+ * takes it. Committing `word` can demote an already-committed word out of
+ * its exemption (the trailing slot moves as words commit), so the test
+ * covers the whole post-commit payload: every reserved word in it must sit
+ * at one of `reservedExempt`'s structural exemptions. */
+export function acceptsWord(
+	rule: Rule,
+	committed: readonly string[],
+	word: string,
+	reserved: ReadonlySet<string>,
+): boolean {
+	const payload = [...committed, word];
+	return payload.every(
+		(w, i) => !reserved.has(w) || reservedExempt(rule, payload, i),
+	);
 }
 
 /** How a rule's carried flags resolve: the collected map, or a structural

@@ -9,7 +9,8 @@ extension repeats.
 extension imports. Your extension owns the command semantics, the status output,
 and the user-facing surfaces.
 
-> **Status:** `0.1.0` is under development.
+> **Status:** `0.1.0` is feature-complete and unpublished — it publishes after
+> the consumer migrations (see PLAN-pi-input-migration.md §11).
 
 ---
 
@@ -143,7 +144,15 @@ unknown-flag error. Quote stripping is lexical, so `"--x"` is the same flag
 token as `--x`; a value containing a space must quote the whole flag token
 (`"--code=a b"` — `--code="a b"` yields the value `"a` plus a stray `b"`).
 `--`-shaped payloads — realistically file paths — are addressed with the
-`./name` convention or an absolute path, neither of which starts with `--`.
+`./name` convention or an absolute path, neither of which starts with `--`. A
+`--` token is the freeform separator where a rule declares a freeform tail (see
+the freeform tail section) — a quoted `"--"` counts, the same token the flag
+rules would refuse, since the tokenizer strips quotes; anywhere else the line
+refuses with the `Unknown flag --.` sentence and the `unclaimed-tail` reason. A
+`--` inside an unterminated quote is the exception: the recovery re-reads it as
+text, so it reaches flag resolution and refuses as `unknown-flag` — the same
+sentence, the other reason. Help must be requested before the separator —
+`--help` after it is tail text.
 
 ### Closed verb slots (`then`)
 
@@ -159,6 +168,38 @@ zero payload runs with `args: []` and subject-only input runs with the subject
 alone; a required slot refuses under-arity input. Refusals are structural: the
 error quotes the rule's own `args` grammar plus the standard pointer. Semantic
 validation (names against live state) stays in handlers.
+
+### Freeform tail
+
+A rule may declare `freeform: { label }` — one field whose value is the raw
+remainder of the line after a `--` separator. The separator is fixed `--`,
+pi-input-defined, so agents learn one convention across every command. The tail
+is amputated at the entry, before flag classification, so nothing in it enters
+the matching flow: no token in the tail — `--help` included — can act as
+anything but text. Quoting has ended: the value is the raw slice from one past
+the separator with one leading whitespace run removed — interior whitespace
+preserved, quotes and backslashes literal data (an agent that habitually quotes
+gets literal quote marks), and a second `--` inside the tail is data. The
+handler receives the tail as a single string, never tokenized into slots.
+
+The label is for rendering: usage lines and error forms render the optional
+suffix `… [-- <message>]`. The router adds no requiredness of its own — a run
+without the separator routes with `text: undefined`, a committed-but-empty tail
+routes with `text: ""` — so a required tail is the handler's contract, enforced
+in the handler's own vocabulary (narrow `text ?? ""` and refuse). The field is
+admissible on `words`, `word-prefix`, `fallback` and `bare` rules — a `bare`
+rule declaring it is what makes the sole-word shape (`/note -- body`) reachable
+— and a rule carrying a `sub` rejects the field at declaration. Because the tail
+begins where `--` says, composition is structural: `maxPositional`, `subject`
+and a `then` slot judge the pre-separator payload only.
+
+The separator is exclusive: a `--` token commits the line to a freeform claim,
+so on a command where no rule declares `freeform` the line refuses —
+`Unknown flag --.` with the `unclaimed-tail` reason, at the site where the head
+terminates (a `--` inside an unterminated quote is the exception — it refuses as
+`unknown-flag`; see Flags) — instead of misrouting or silently dropping the
+tail. `--help` in the head still wins at every tier; a `--help` appearing only
+after the separator is tail text, and the line refuses on such a command.
 
 ### Dispatch
 
@@ -184,22 +225,50 @@ if (r.kind === "run") {
 	await handlers[r.path](ctx, {
 		path: r.path,
 		args: r.args,
-		flags: r.flags
+		flags: r.flags,
+		text: r.text // undefined without the separator, "" when the tail is empty
 	});
 } else {
 	ctx.ui.notify(r.message, r.level); // help and error routes are notices
 }
 ```
 
-Error routes carry a structural `reason` (`unknown-flag`, `missing-value`,
-`empty-value`, `arity`, `enum`, `empty-subject`, `unknown-input`), the
-route-form `path` of the level that rejected the input (`""` at the command
-root), the rejecting rule's grammar `form` (the level's for `unknown-input` and
-`unknown-flag`), and a default-rendered message; every error ends with a pointer
-(`See: /web cookies --help.`). Vocabulary stays caller-owned: override the
-wording per reason at the dispatch site without forking the router — the `path`
-field lets an overridden message rebuild the pointer, `form` lets it rebuild the
-usage sentence, and both let dispatch branch per family without string-parsing.
+A run of a rule that declares a freeform tail carries `text` — the raw remainder
+after the `--` separator (see the freeform tail section).
+
+Help routes carry the matched level's route-form `path` (`""` at the command
+root), so a caller overriding the wording re-renders the right block with
+`helpText(command, r.path)` and branches per family, like error routes.
+
+Error routes carry a structural `reason` (`unknown-flag`, `unclaimed-tail`,
+`missing-value`, `empty-value`, `arity`, `enum`, `empty-subject`,
+`unknown-input`, `reserved`), the route-form `path` of the rejecting site — the
+rule's (`cookies/remove`) when a rule rejected the line, the level's (`""` at
+the command root) when none claimed it — the rejecting rule's grammar `form`
+(the level's when no rule claimed the line), and a default-rendered message;
+every error ends with a pointer (`See: /web cookies --help.`) — except the
+enumerated unknown-flag sentence, which instead lists the accepting sibling
+`words` and `bare` rules' own addresses (up to three), each listed address
+accepting the offending token when typed back, and so carries no pointer; past
+three siblings the list is dropped and the message points at the level's help
+block. Vocabulary stays caller-owned: override the wording per reason at the
+dispatch site without forking the router — the `path` field lets an overridden
+message rebuild the pointer, `form` lets it rebuild the usage sentence, and both
+let dispatch branch per family without string-parsing. Detail beyond the route —
+the offending token, the missing-value flag name, the failed enum slot, the
+accepting sibling list — is rendered into the default message only; an override
+that wants it re-derives it from the spec. The `reserved` refusal renders the
+same default sentence as `unknown-input` — the router cannot know the user's
+intent, so the distinction lives in the reason alone, and a caller wanting
+specific wording branches on it. The invariant behind it: a spec word captured
+in an unprefixed supplier slot — a positional capture — is refused before any
+handler runs; the enum slot, a prefixed subject slot, and a declared freeform
+tail are the only spec-word positions payload data may occupy. `reserved` fires
+only where a rule claims the input — a level with no fallback reports
+`unknown-input` for a spec word, so wording keyed on `reason` misses those
+lines. The router matches exactly against `reservedLiterals` of the command root
+— case-strict, the same policy as verb matching; a caller wanting a wider
+exclusion owns it in its write gate.
 
 ### Help renderers
 
@@ -209,19 +278,19 @@ All read the same spec, so help cannot drift from dispatch:
   (`args` grammar, flags, `details`) when the path resolves to a rule.
 - `usageLine(command, path?)` — `usageLine(web, "cookies/remove")` →
   `"Usage: /web cookies remove <name>"`.
-- `menuLines(command)` — one line per rule that declares a `summary`, each with
-  a `--help` pointer.
+- `menuLines(command)` — one line per top-level rule that declares a `summary`,
+  each with a `--help` pointer.
 - `pointer(command, path?)` — `pointer(web, "cookies")` →
   `See: /web cookies --help.` Like every renderer, the path must resolve; a
   malformed path throws.
-- `describe(command)` — the `registerCommand` description, derived from the
-  spec's grammar.
-- `reservedLiterals(group)` — the reserved literals derived from one grammar
-  level: the declared `word` plus every `then` enum value at that level, for
-  data-creation-time validation. Reservation is level-scoped — a literal is
-  matched only at the level that declares it — so pass the level whose data
-  creation you validate (the root for group names, the `profile` level for
-  profile names); nested levels' literals never reserve there.
+- `describeCommand(command)` — the `registerCommand` description, derived from
+  the spec's grammar. Named to avoid the test-runner `describe` global.
+- `reservedLiterals(command)` — the reserved literals derived from the command's
+  tree: every declared `word` plus every `then` enum value, at every level (the
+  root and all nested `sub`s), for data-creation-time validation. Reservation is
+  tree-scoped — takes the command for the full vocabulary the router enforces
+  against. The router refuses a reserved word captured in a positional slot;
+  your write gate owns creation-time exclusion beyond that.
 
 Renderer paths are the route path: rule ids `/`-joined without the command name
 (`cookies/remove`), omitted for the root — the same form `Route.path` and
@@ -242,12 +311,12 @@ it once at `registerCommand` and every position the grammar admits completes
 itself:
 
 ```ts
-import { argumentCompletions } from "pi-input/command";
+import { argumentCompletions, describeCommand } from "pi-input/command";
 
 pi.registerCommand("api", {
 	name: "api",
-	description: describe(api),
-	getArgumentCompletions: argumentCompletions(api, suppliers)
+	description: describeCommand(api),
+	getArgumentCompletions: argumentCompletions(api)
 });
 ```
 
@@ -274,6 +343,10 @@ legal continuations:
   re-offered, since re-setting a flag is accepted.
 - `--help` everywhere, last — the router's own vocabulary, accepted at every
   state.
+- Past a committed `--` separator — the freeform tail's boundary (see the
+  freeform tail section) — nothing is offered, not even a file-path fallback: no
+  candidate may leak into tail text. A `--` still being typed is a flag token
+  under the cursor and completes as one.
 
 A candidate is offered only when committing it keeps the line routable — or
 leaves it under its payload room, an arity error the next words repair — so the
@@ -311,11 +384,22 @@ const suppliers = {
   the glyph is stripped too, for that rule's supplier alone. Value assembly
   re-escapes with the same rule and re-adds the glyph.
 - **Suppliers own their filtering.** Candidates pass through the helper
-  unfiltered, which only wraps them — a candidate starting with `--` is the one
-  drop: the grammar classifies any `--` token as a flag, so a positional with a
-  `--` prefix could never route. Order safest-first: pi accepts the highlighted
-  item, and for completions that is the list's first entry, so the first
-  candidate is one keystroke from invocation — never destructive-first.
+  unfiltered, which only wraps them — three drops: a candidate starting with
+  `--` (the grammar classifies any `--` token as a flag, so a positional with a
+  `--` prefix could never route), a word the reserved-word match accepts, unless
+  the slot is one the router's own exemption keeps — the router refuses it
+  there, so offering it would commit to a guaranteed refusal — and a candidate
+  ending in a backslash whose assembled value is quoted (under an open quote, or
+  with whitespace or a leading quote character): a quoted token cannot end in a
+  backslash, since the trailing backslash escapes the closing quote and the
+  grammar has no other escape (see the Tokenizer grammar section), so the value
+  would corrupt on submit; unquoted, a trailing backslash is literal data and is
+  kept. The exempt slots keep them: a prefixed subject slot (the glyph claiming
+  the rule) and a trailing `then` slot's free positions (the committed word is
+  the one the enum branch validates), so the popup offers exactly what the
+  router accepts. Order safest-first: pi accepts the highlighted item, and for
+  completions that is the list's first entry, so the first candidate is one
+  keystroke from invocation — never destructive-first.
 - Suppliers run per keystroke; pi serializes completion requests and passes no
   abort signal, so stick to cheap, cached reads — memory or a cached disk read,
   the vocabulary owner's call. A throwing supplier counts as no candidates, and
@@ -328,8 +412,9 @@ const suppliers = {
   completes nothing past the glyph: the subject is typed blind.
 - At a contested first position a fallback's `position: 0` candidates join the
   branch selectors; spec vocabulary is offered first and the union dedupes
-  first-occurrence-wins, so a word both a selector and a supplier own is offered
-  once, in its spec position.
+  first-occurrence-wins. In the common case the reserved filter is what keeps a
+  shared word to the spec position — the selector-owned supplier word is refused
+  before the union — and the dedupe only backstops exempt-slot overlaps.
 
 ### Keyboard flow and caveats
 

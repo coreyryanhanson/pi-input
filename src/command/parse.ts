@@ -12,13 +12,20 @@
  * and its quote state — from the one pass `tokenize` wraps. The escaping
  * rule exists here and only here, stated once as the `escape`/`unescape`
  * pair below; everything that assembles or filters quoted text consumes it.
+ *
+ * The entry split lives here too: `classifyTokens` sorts a token run into
+ * words, flags and a help request, `separatorIndex` locates the freeform
+ * separator, and `splitLine` cuts a raw line into the routed head and the
+ * freeform tail — the submitted-text entry, whose reading `route` alone
+ * consumes; the completer composes the primitives itself, because it needs
+ * the spans and tail state the submitted split discards.
  */
 
 /** One lexed token: the dequoted logical text plus `end`, one past the
  * token's last raw character — an opening quote counts, so a quoted token's
  * span is wider than its text. A token recovered from an unterminated quote
  * keeps the quote character in its text. */
-interface SpanToken {
+export interface SpanToken {
 	text: string;
 	end: number;
 }
@@ -46,7 +53,7 @@ export type ScanTail =
 	| { kind: "partial"; start: number; quote: null; text: string }
 	| { kind: "partial"; start: number; quote: string };
 
-export interface Scan {
+interface Scan {
 	/** The tokens before the partial tail — the committed prefix. At a
 	 * `partial` tail this excludes the token under the cursor, and, when a
 	 * quote is open there, everything the recovery re-read pushed inside the
@@ -175,7 +182,76 @@ export function unescape(text: string, quote: string): string {
 }
 
 /** Split a raw command string into the dequoted texts of the tokens `scan`
- * lexes — the pi-shape view of the one grammar `scan` documents. */
+ * lexes — the pi-shape view of the one grammar `scan` documents. Kept as the
+ * function the pi-parity conformance claim in `parse.test.ts` is stated
+ * against; module code reads `scan` directly. */
 export function tokenize(raw: string): string[] {
 	return scan(raw).tokens.map((token) => token.text);
+}
+
+/** The shared `--`/`--help` classification of a token run: a bare `--help`
+ * token is a help request, any other `--`-prefixed token is a flag, and the
+ * rest are words. The router and the completion walker both read it. */
+export function classifyTokens(tokens: readonly string[]): {
+	words: string[];
+	flagTokens: string[];
+	help: boolean;
+} {
+	let help = false;
+	const words: string[] = [];
+	const flagTokens: string[] = [];
+	for (const token of tokens) {
+		if (token === "--help") help = true;
+		else if (token.startsWith("--")) flagTokens.push(token);
+		else words.push(token);
+	}
+	return { words, flagTokens, help };
+}
+
+/** The index of the freeform separator: the first token whose dequoted text
+ * is exactly `--` (a quoted `"--"` counts) and whose span ends within the
+ * structured region — before the lexer's unterminated-quote recovery, whose
+ * re-read yields text, not structure — or -1 when the line has none.
+ *
+ * The two callers pass different token sets on purpose. Submitted text
+ * passes the full `scan(raw).tokens`: the token at the end of the line
+ * counts, so a submitted `add --` is itself the separator and the tail is
+ * `""`. In-progress text passes `scan(prefix).committed`: the token under
+ * the cursor is excluded, so an uncommitted `--` there is still a flag
+ * token being typed and the popup keeps offering flags. */
+export function separatorIndex(
+	tokens: readonly SpanToken[],
+	tail: ScanTail,
+): number {
+	const bound =
+		tail.kind === "partial" && tail.quote !== null ? tail.start : Infinity;
+	return tokens.findIndex((token) => token.text === "--" && token.end <= bound);
+}
+
+/** The entry split the freeform grammar defines: scan the raw line, amputate
+ * the freeform tail at the first `--` separator in the structured region
+ * (the full token run — a trailing `--` in submitted text is itself the
+ * separator), classify the head, and return the tail as the `text` value:
+ * the raw line from one past the separator's span with one leading
+ * whitespace run removed, `""` when the separator is committed but the tail
+ * is empty, `undefined` when the line has no separator. The amputation is
+ * positional and global, made before any rule is consulted: the tail never
+ * re-enters matching, and callers route the head alone. */
+export function splitLine(raw: string): {
+	words: string[];
+	flagTokens: string[];
+	help: boolean;
+	text: string | undefined;
+} {
+	const scanned = scan(raw);
+	const sepAt = separatorIndex(scanned.tokens, scanned.tail);
+	const sep = scanned.tokens[sepAt];
+	const head =
+		sep === undefined ? scanned.tokens : scanned.tokens.slice(0, sepAt);
+	const text =
+		sep === undefined ? undefined : raw.slice(sep.end).replace(/^\s+/, "");
+	const { words, flagTokens, help } = classifyTokens(
+		head.map((token) => token.text),
+	);
+	return { words, flagTokens, help, text };
 }

@@ -29,7 +29,7 @@ import {
 } from "../src/command/index.ts";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { describe, expect, expectTypeOf, test } from "vitest";
-import { expectRow, sweepLiveness, valuesOf } from "./helpers.ts";
+import { asError, expectRow, sweepLiveness, valuesOf } from "./helpers.ts";
 
 type RunRoute = Partial<Extract<Route, { kind: "run" }>>;
 type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
@@ -265,6 +265,16 @@ describe("fixture /api: routes", () => {
 		}
 	});
 
+	test("a domain named like a sibling command word is refused", () => {
+		// "secrets" is a tree-reserved word (the secrets words rule); captured in
+		// the verify rule's unprefixed <domain> slot, the router refuses it, and
+		// the default wording is `unknown-input`'s at the root level.
+		const r = route(api, "verify secrets") as Extract<Route, { kind: "error" }>;
+		expect(r.reason).toBe("reserved");
+		expect(r.path).toBe("");
+		expect(r.message).toBe("Unknown input for /api. See: /api --help.");
+	});
+
 	test("oauth: bare lists, the plain fallback takes <domain> [grant]", () => {
 		expect(route(api, "oauth")).toEqual({
 			kind: "run",
@@ -320,17 +330,34 @@ describe("fixture /api: routes", () => {
 				["client-id", "N"],
 			]),
 		});
-		// Per-rule resolution: --status belongs to the plain arm only.
-		expect(route(api, "oauth init d --status")).toMatchObject({
-			kind: "error",
-			reason: "unknown-flag",
-			path: "oauth/init",
-		});
 		// ...and --grant belongs to init only.
 		expect(route(api, "oauth d --grant=x")).toMatchObject({
 			kind: "error",
 			reason: "unknown-flag",
 		});
+	});
+
+	test("the unknown-flag enumeration is token-shaped and typeable", () => {
+		const eq = asError(route(api, "oauth --code=x"));
+		expect(eq.message).toBe(
+			"Unknown flag --code=x for /api oauth. Known on: /api oauth init.",
+		);
+		// The enumerated address typed back with the token runs.
+		expect(route(api, "oauth init --code=x")).toMatchObject({
+			kind: "run",
+			path: "oauth/init",
+			flags: new Map([["code", "x"]]),
+		});
+		// A bare --code does not satisfy a values declarer — resolveFlags
+		// answers missing-value, not acceptance — so the sentence stays generic.
+		expect(asError(route(api, "oauth --code")).message).toBe(
+			"Unknown flag --code. See: /api oauth --help.",
+		);
+		// init --status stays generic too: the only other declarer of status is
+		// the plain fallback, which is never enumerated.
+		expect(asError(route(api, "oauth init d --status")).message).toBe(
+			"Unknown flag --status. See: /api oauth init --help.",
+		);
 	});
 
 	test("oauth: a value containing spaces quotes the whole flag token", () => {
@@ -512,14 +539,12 @@ describe("fixture /tbox defaults: routes", () => {
 			kind: "run",
 			flags: new Map([["global", true]]),
 		});
-		// The pointed --global misuse error is the generic unknown-flag error.
+		// The --global misuse error enumerates the accepting siblings.
 		for (const verb of ["show", "restore"]) {
-			const r = route(defaults, `${verb} --global`);
-			expect(r).toMatchObject({ kind: "error", reason: "unknown-flag" });
-			if (r.kind !== "error") return;
+			const r = asError(route(defaults, `${verb} --global`));
 			expect(r.path).toBe(verb);
 			expect(r.message).toBe(
-				`Unknown flag --global. See: /defaults ${verb} --help.`,
+				`Unknown flag --global for /defaults ${verb}. Known on: /defaults save, /defaults clear.`,
 			);
 		}
 	});
@@ -719,15 +744,16 @@ describe("fixture /api: argument completions", () => {
 	});
 
 	test("a committed flag token the leaf rejects is a dead prefix", async () => {
-		const rows: Array<[string, string[]]> = [
+		const rows: Array<[string, string[] | null]> = [
 			["oauth init d --grant ", ["oauth init d --grant --help "]],
 			["oauth init d --grant= ", ["oauth init d --grant= --help "]],
 			["oauth init d --status ", ["oauth init d --status --help "]],
 			// The bare rule runs the committed flags at the contested position.
 			["--status ", ["--status --help "]],
-			// A bare `--` is a flag token whose name is empty.
-			["secrets -- ", ["secrets -- --help "]],
-			["secrets d -- ", ["secrets d -- --help "]],
+			// A committed `--` is the freeform separator: past the boundary the
+			// region is silent.
+			["secrets -- ", null],
+			["secrets d -- ", null],
 		];
 		for (const [prefix, expected] of rows) {
 			await expectRow(complete, prefix, expected);
@@ -826,14 +852,15 @@ describe("argument completions: word-prefix glyph states", () => {
 // spec's own at free-form payload slots. Each value is the completed line so
 // far; supplier candidates pass through unfiltered — filtering is the
 // vocabulary owner's job — except for a `--` prefix, unreachable as a
-// positional.
+// positional, and a reserved word, which the router refuses in an unprefixed
+// supplier slot, so offering it would commit to a guaranteed refusal.
 // ---------------------------------------------------------------------------
 
 /** Domains and the guides each carries, for the verify slot's dependency:
  * the second positional's candidates read the committed first one. */
 const DOMAINS: Record<string, string[]> = {
 	cookies: ["auth", "policies"],
-	secrets: ["tokens"],
+	telemetry: ["tokens"],
 };
 
 describe("fixture /api: argument completions with suppliers", () => {
@@ -856,10 +883,10 @@ describe("fixture /api: argument completions with suppliers", () => {
 				plainSlots.push(slot);
 				return ["read", "write"].filter((grant) => grant.startsWith(partial));
 			},
-			// The unknown arm's candidates pass through unfiltered: "on" is
-			// offered by the spec and deduped into its position, "tune" joins
-			// beside the selectors.
-			unknown: () => ["tune", "on"],
+			// The unknown arm's candidates pass through unfiltered: "tune"
+			// joins beside the selectors. A reserved word ("on", the spec's
+			// own) would be filtered here — see the reserved-refusal tests.
+			unknown: () => ["tune"],
 		};
 	}
 
@@ -867,9 +894,10 @@ describe("fixture /api: argument completions with suppliers", () => {
 		const complete = argumentCompletions(api, apiSuppliers([], []));
 		const rows: Array<[string, string[]]> = [
 			["", apiContestedUnion],
-			// Supplier candidates pass through unfiltered — neither "tune" nor
-			// "on" starts with "t", and the popup offers both.
-			["t", ["tune ", "on "]],
+			// Supplier candidates pass through unfiltered — "tune" matches no
+			// selector, and the popup offers it; a reserved supplier word would
+			// be filtered instead of offered.
+			["t", ["tune "]],
 		];
 		for (const [prefix, expected] of rows) {
 			await expectRow(complete, prefix, expected);
@@ -896,7 +924,7 @@ describe("fixture /api: argument completions with suppliers", () => {
 		);
 		await expectRow(complete, "verify ", [
 			"verify cookies ",
-			"verify secrets ",
+			"verify telemetry ",
 			"verify --force ",
 			"verify --help ",
 		]);
@@ -1022,13 +1050,20 @@ describe("fixture /api: argument completions with suppliers", () => {
 	});
 
 	test("a dead prefix or a supplier-less path yields no supplier candidates", async () => {
-		const complete = argumentCompletions(api, apiSuppliers([], []));
-		// A committed flag token the bare rule rejects is dead — the supplier
-		// is never consulted.
+		// A committed flag token the bare rule rejects is dead: the unknown
+		// arm is never consulted and the position keeps its spec vocabulary.
+		const calls: string[] = [];
+		const complete = argumentCompletions(api, {
+			unknown: (partial: string) => {
+				calls.push(partial);
+				return ["tune"];
+			},
+		});
 		await expectRow(complete, "--status ", ["--status --help "]);
 		// No key for the helpers path: the slot completes nothing, and the
 		// position keeps its spec vocabulary.
 		await expectRow(complete, "helpers ", ["helpers --help "]);
+		expect(calls).toEqual([]);
 	});
 
 	test("committed flags stay live at the contested position the fallback owns", async () => {
@@ -1053,7 +1088,7 @@ describe("fixture /api: argument completions with suppliers", () => {
 			"oauth --status d --redirect-uri=",
 			"oauth --status d --help ",
 		]);
-		// The accumulated slots subsume the earlier position-0 check.
+		// Position 0 is a slot subset of position 1: same flags, no words.
 		expect(plainSlots).toEqual([
 			{ position: 0, words: [], flags: ["--status"] },
 			{ position: 1, words: ["d"], flags: ["--status"] },
@@ -1098,13 +1133,8 @@ describe("argumentCompletions: glyphish with a supplier", () => {
 	});
 });
 
-// The liveness property, run beside the matrix: for every whole-word
-// candidate the walker offers at any reachable prefix, route over the
-// completed line answers run, help, or an under-arity arity error — never a
-// dead-prefix outcome — so no popup can offer a line the router can never
-// accept. The sweep walks reachable lines breadth-first from the empty
-// prefix plus the glyph and committed-flag states; the spot-checks keep it
-// from passing vacuously.
+// The liveness property lives on `sweepLiveness`; run over the /api grammar
+// with and without suppliers so it cannot pass vacuously.
 describe("argument completions: liveness property", () => {
 	test("/api, no suppliers: every offered whole-word line routes or awaits a word", async () => {
 		const reachable = await sweepLiveness(api);
@@ -1117,7 +1147,7 @@ describe("argument completions: liveness property", () => {
 		const suppliers: CompletionSuppliers<typeof api> = {
 			verify: (partial, slot) =>
 				slot.position === 0
-					? ["cookies", "my dom", "secrets"].filter((d) =>
+					? ["cookies", "my dom", "telemetry"].filter((d) =>
 							d.startsWith(partial),
 						)
 					: (DOMAINS[slot.words[0] ?? ""] ?? []).filter((g) =>

@@ -4,7 +4,7 @@
  * can diverge from what routing accepts.
  */
 
-import { addressOf, formOf, joinAddr } from "./spec.ts";
+import { addressOf, bareFormOf, formOf, joinAddr } from "./spec.ts";
 import type { Command, Group, Rule, RuleFlags } from "./spec.ts";
 
 interface ResolvedPath {
@@ -15,8 +15,8 @@ interface ResolvedPath {
 	/** Typed address of the path ("web cookies remove") — what a user types
 	 * to select it. */
 	address: string;
-	/** The grammar form: the address plus the leaf rule's `args`, or the
-	 * level's `usage` for a group path. */
+	/** The grammar form: the address plus the leaf rule's `args` and declared
+	 * freeform tail, or the level's `usage` for a group path. */
 	form: string;
 }
 
@@ -79,7 +79,7 @@ function menuLinesAt(group: Group, address: string): string[] {
 	const lines: string[] = [];
 	for (const rule of group.rules) {
 		if (rule.summary === undefined) continue;
-		lines.push(`  /${formOf(rule, address)} --help — ${rule.summary}`);
+		lines.push(`  /${bareFormOf(rule, address)} --help — ${rule.summary}`);
 	}
 	return lines;
 }
@@ -134,7 +134,8 @@ export function pointer(command: Command, path?: string): string {
 }
 
 /** The `registerCommand` description. The grammar string lives in the spec,
- * so the description and the help output cannot diverge. */
-export function describe(command: Command): string {
+ * so the description and the help output cannot diverge. Named to avoid the
+ * test-runner `describe` global. */
+export function describeCommand(command: Command): string {
 	return `/${command.name} ${command.usage}`;
 }

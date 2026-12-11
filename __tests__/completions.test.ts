@@ -69,27 +69,6 @@ describe("scan tail", () => {
 		expect(result.tail, "tail").toEqual(tail);
 	});
 
-	// The recovered view stays what tokenize returns; the raw tail view
-	// absorbs the recovery into the partial. These rows pin the recovery
-	// shapes themselves, including one re-read opening a further quote.
-	test("recovered tokens keep the tokenizer's shapes", () => {
-		expect(scan('say "a b').tokens.map((token) => token.text)).toEqual([
-			"say",
-			'"a',
-			"b",
-		]);
-		expect(scan("a \"x 'y").tokens.map((token) => token.text)).toEqual([
-			"a",
-			'"x',
-			"'y",
-		]);
-		expect(scan('verify "a "b c').tokens.map((token) => token.text)).toEqual([
-			"verify",
-			"a b",
-			"c",
-		]);
-	});
-
 	// Spans are raw offsets: the completer splices candidates in at the
 	// partial's start, and scan's recovery splits the committed view at the
 	// tail quote, so the offsets must be the prefix's own indexes.

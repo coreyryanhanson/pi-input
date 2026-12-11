@@ -6,20 +6,23 @@
  * The router takes the string pi hands a `registerCommand` handler (the text
  * after the command name — pi strips `/name` and the following space before
  * calling) and returns a `Route`. Every level receives structured
- * `args`/`flags` only; raw text never re-enters the API.
+ * `args`/`flags` only; the one raw-text field is a declared freeform tail's
+ * `text`, amputated at the entry and never tokenized.
  *
  * The flag invariant: any token starting with `--` is a flag, never a
- * positional or payload, with no exceptions. Value flags carry their value
- * inline (`--code=abc`), so no token after a flag can be mistaken for a
- * positional or a rule word. Flags are carried through recursion and resolve
- * exactly once, against the rule that runs — the deepest match.
+ * positional or payload — the one exception is declared, not silent: a
+ * freeform tail's separating `--` is consumed as structure and its contents
+ * are literal text. Value flags carry their value inline (`--code=abc`), so
+ * no token after a flag can be mistaken for a positional or a rule word.
+ * Flags are carried through recursion and resolve exactly once, against the
+ * rule that runs — the deepest match.
  *
  * The implementation lives in six internal modules, wired here:
- * `spec.ts` (types, validation, spec-derived text), `parse.ts` (the tokenizer
- * and scan), `matching.ts` (the claim and positional semantics dispatch and
- * completion share), `router.ts` (routing), `completions.ts` (the argument
- * completer and completion value assembly), and `help.ts` (renderers). The
- * public API is exactly the re-exports below.
+ * `spec.ts` (types, validation, spec-derived text), `parse.ts` (the tokenizer,
+ * scan, and the entry split), `matching.ts` (the claim and positional semantics
+ * dispatch and completion share), `router.ts` (routing), `completions.ts` (the
+ * argument completer and completion value assembly), and `help.ts` (renderers).
+ * The public API is exactly the re-exports below.
  */
 
 export { defineCommand, defineGroup, reservedLiterals } from "./spec.ts";
@@ -39,5 +42,15 @@ export type {
 } from "./spec.ts";
 export { route } from "./router.ts";
 export { argumentCompletions } from "./completions.ts";
-export type { CompletionSlot, CompletionSuppliers } from "./completions.ts";
-export { describe, helpText, menuLines, pointer, usageLine } from "./help.ts";
+export type {
+	CompletionSlot,
+	CompletionSupplier,
+	CompletionSuppliers,
+} from "./completions.ts";
+export {
+	describeCommand,
+	helpText,
+	menuLines,
+	pointer,
+	usageLine,
+} from "./help.ts";

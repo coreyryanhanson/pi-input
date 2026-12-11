@@ -41,6 +41,11 @@ export interface Rule {
 	/** The first payload word is a free-form subject; the enum slot, when present, follows it. */
 	subject?: boolean;
 	then?: RuleThen;
+	/** Freeform tail: after a `--` separator, the raw remainder of the line is
+	 * this field's value — one string, unsplit and undecoded; quoting has
+	 * ended. The label is the grammar token rendered as `… [-- <label>]`.
+	 * Requiredness is the handler's, not the router's. */
+	freeform?: { label: string };
 	/** Verb family nested under this rule (may end in a fallback). */
 	sub?: Group;
 }
@@ -69,27 +74,51 @@ export type Flags = ReadonlyMap<string, string | true>;
 
 export type ErrorReason =
 	| "unknown-flag"
+	| "unclaimed-tail"
 	| "missing-value"
 	| "empty-value"
 	| "arity"
 	| "enum"
 	| "empty-subject"
-	| "unknown-input";
+	| "unknown-input"
+	| "reserved";
 
 /** Run routes carry the leaf path; error routes carry the route-form path of
- * the level that rejected the input (`""` at the command root), so callers
- * overriding the wording can rebuild the pointer and branch per family, and
- * the rejecting rule's grammar form, so they can rebuild the usage sentence
+ * the rejecting site — the rule's path when a rule rejected the input
+ * (`cookies/remove`), the level's when no rule claimed it (`""` at the command
+ * root) — so callers overriding the wording can rebuild the pointer and branch
+ * per family, and the rejecting rule's grammar form (`formOf`) when a rule
+ * claimed, the level's when none did, so they can rebuild the usage sentence
  * too. */
 export type Route<Path = string> =
-	| { kind: "run"; path: Path; args: string[]; flags: Flags }
-	| { kind: "help"; message: string; level: "info" }
+	| {
+			kind: "run";
+			path: Path;
+			args: string[];
+			flags: Flags;
+			/** The freeform tail: `undefined` unless the line carried a `--`
+			 * separator and the running rule declares `freeform` — the raw
+			 * remainder, `""` when the tail is empty. Requiredness is the
+			 * handler's, not the router's. */
+			text: string | undefined;
+	  }
+	| {
+			kind: "help";
+			/** The matched level's route path (`""` at the command root), so a
+			 * caller overriding the wording can re-render the right block with
+			 * `helpText` and branch per family. */
+			path: string;
+			message: string;
+			level: "info";
+	  }
 	| {
 			kind: "error";
 			path: string;
 			reason: ErrorReason;
-			/** The grammar form of the rule that rejected the input, or of the
-			 * rejecting level for `unknown-input` and `unknown-flag`. */
+			/** The grammar form of the rejecting site: the rejecting rule's when
+			 * a rule rejected the input, the level's when none claimed it
+			 * (`unknown-input`, `reserved`, flags-only `unknown-flag`, an
+			 * unclaimed tail at the epilogue). */
 			form: string;
 			message: string;
 			level: "error";
@@ -97,7 +126,13 @@ export type Route<Path = string> =
 
 export type Handler<Ctx, Path = string> = (
 	ctx: Ctx,
-	input: { path: Path; args: string[]; flags: Flags },
+	input: {
+		path: Path;
+		args: string[];
+		flags: Flags;
+		/** The freeform tail, as `Route`'s run arm carries it. */
+		text: string | undefined;
+	},
 ) => Promise<void>;
 
 /** Whether a rule's first positional is a subject: declared with
@@ -111,6 +146,15 @@ export function isSubjectShaped(rule: Rule): boolean {
 /** How many payload words the rule accepts beyond its selector word. */
 export function positionalRoom(rule: Rule): number {
 	return rule.maxPositional ?? 0;
+}
+
+/** The payload index the closed verb slot fills in the run's `args`: after
+ * the subject for a subject-shaped rule (1), else the last positional —
+ * where the enum word finally sits once the line runs. Undefined without a
+ * `then` slot; the completer reads it to answer the slot. */
+export function slotIndex(rule: Rule): number | undefined {
+	if (rule.then === undefined) return undefined;
+	return isSubjectShaped(rule) ? 1 : positionalRoom(rule) - 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -192,9 +236,16 @@ function roleOf(rule: Rule): RuleRole {
  * system cannot see the role (and a misspelled field name escapes it
  * entirely), so the declared keys are checked at run time. */
 const RULE_KEYS = {
-	sub: new Set(["id", "match", "summary", "sub"]),
-	bare: new Set(["id", "match", "summary", "details", "flags"]),
-	leaf: new Set([
+	sub: new Set<keyof Rule>(["id", "match", "summary", "sub"]),
+	bare: new Set<keyof Rule>([
+		"id",
+		"match",
+		"summary",
+		"details",
+		"flags",
+		"freeform",
+	]),
+	leaf: new Set<keyof Rule>([
 		"id",
 		"match",
 		"args",
@@ -204,8 +255,9 @@ const RULE_KEYS = {
 		"maxPositional",
 		"subject",
 		"then",
+		"freeform",
 	]),
-} satisfies Record<RuleRole, ReadonlySet<string>>;
+} satisfies Record<RuleRole, ReadonlySet<keyof Rule>>;
 
 function assertSpec(group: Group, rootName: string, path = ""): void {
 	const ids = new Set<string>();
@@ -333,9 +385,18 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 					`rule "${at(rule.id)}" declares a then slot with an empty enum — no payload word could ever fill it`,
 				);
 			}
+			for (const value of rule.then.enum) {
+				if (value.startsWith("--")) {
+					fail(
+						`rule "${at(rule.id)}" declares the then value "${value}", which no payload word can equal — every "--"-prefixed token is classified as a flag before positional matching, so the value is unreachable`,
+					);
+				}
+			}
 		}
+		// Runtime keys include typo'd fields that are not `keyof Rule`; the
+		// cast only feeds the typed set — membership in the role's set decides.
 		const deadKeys = Object.keys(rule).filter(
-			(key) => !RULE_KEYS[roleOf(rule)].has(key),
+			(key) => !RULE_KEYS[roleOf(rule)].has(key as keyof Rule),
 		);
 		if (deadKeys.length > 0) {
 			const dead = deadKeys.map((key) => `"${key}"`).join(", ");
@@ -353,6 +414,52 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 			fail(
 				`rule "${at(rule.id)}" declares ${dead}, which its ${rule.match.kind} rule never reads — the field would be silently ignored at run time`,
 			);
+		}
+		if (rule.flags !== undefined) {
+			if (rule.flags.known?.includes("help")) {
+				fail(
+					`rule "${at(rule.id)}" declares the bool flag "help" — a bare "--help" token is classified as a help request before flags resolve, so the flag is unreachable; declare it under values, whose "--help=value" form is not the help token`,
+				);
+			}
+			for (const name of [
+				...(rule.flags.known ?? []),
+				...(rule.flags.values ?? []),
+			]) {
+				if (name === "") {
+					fail(
+						`rule "${at(rule.id)}" declares an empty flag name — a flag token's name is everything after "--", so a token like "--=value" would resolve against this name instead of refusing as an unknown flag; name the flag`,
+					);
+				}
+			}
+		}
+		if (rule.freeform !== undefined) {
+			if (rule.freeform.label === "") {
+				fail(
+					`rule "${at(rule.id)}" declares freeform with an empty label — the label is the rendered grammar token, so an empty one is indistinguishable from an undeclared field`,
+				);
+			}
+			if (rule.match.kind === "fallback") {
+				// A fallback never claims empty input (the claim arm requires a
+				// word), so the rendered form must carry the head word it demands.
+				if (rule.args === undefined) {
+					fail(
+						`rule "${at(rule.id)}" declares freeform without args — a fallback never claims empty input, so the rendered form would describe a line no input routes to; declare args with the head word's grammar`,
+					);
+				} else if (maxPositional < 1) {
+					fail(
+						`rule "${at(rule.id)}" declares freeform with maxPositional ${maxPositional} — a fallback claim requires a head word and maxPositional defaults to 0, so every input the claim admits would die as an arity error on arrival; declare maxPositional >= 1`,
+					);
+				}
+			}
+			if (
+				rule.match.kind === "word-prefix" &&
+				(rule.args === undefined ||
+					rule.args.slice(rule.match.prefix.length).trim() === "")
+			) {
+				fail(
+					`rule "${at(rule.id)}" declares freeform on a word-prefix rule whose args carry no head word past the prefix "${rule.match.prefix}" — the judgment slices the prefix off the only payload word, so the rendered usage line would describe a line that dies as an empty subject; declare args beginning with the prefix and carrying the head word`,
+				);
+			}
 		}
 		if (rule.subject === true && rule.then === undefined) {
 			fail(
@@ -419,10 +526,12 @@ export function addressOf(rule: Rule, levelAddr: string): string {
 	}
 }
 
-/** The rule's full grammar form at its level: the typed address plus the
- * declared `args` grammar. A word-prefix rule's `args` begins with the prefix
- * glyph (`+<toolset>`), so it replaces the bare prefix of the address. */
-export function formOf(rule: Rule, levelAddr: string): string {
+/** The rule's bare grammar form at its level: the typed address plus the
+ * declared `args` grammar, without the freeform-tail suffix. `menuLines`
+ * composes it with a trailing `--help`, which sits where the tail would go. A
+ * word-prefix rule's `args` begins with the prefix glyph (`+<toolset>`), so it
+ * replaces the bare prefix of the address. */
+export function bareFormOf(rule: Rule, levelAddr: string): string {
 	const args = rule.args === undefined ? "" : ` ${rule.args}`;
 	if (rule.match.kind === "word-prefix") {
 		return rule.args === undefined
@@ -431,25 +540,40 @@ export function formOf(rule: Rule, levelAddr: string): string {
 	}
 	return `${addressOf(rule, levelAddr)}${args}`;
 }
+
+/** The rule's full grammar form at its level: the bare form plus the declared
+ * freeform-tail suffix (` [-- <message>]`) when the rule declares the field.
+ * Every grammar render site composes through here, so a rendered form cannot
+ * silently omit declared grammar. */
+export function formOf(rule: Rule, levelAddr: string): string {
+	const suffix =
+		rule.freeform === undefined ? "" : ` [-- ${rule.freeform.label}]`;
+	return `${bareFormOf(rule, levelAddr)}${suffix}`;
+}
+
 // ---------------------------------------------------------------------------
 // Reserved literals
 // ---------------------------------------------------------------------------
 
-/** The reserved literals derived from one grammar level: the declared `word`
- * plus every `then` enum value at that level. `bare` and `fallback` rules
- * contribute nothing — only literals the router matches against are reserved,
- * so a literal declared before a fallback shadows data of the same name.
- * Reservation is level-scoped: a literal is matched only at the level that
- * declares it, so callers pass the level whose data creation they validate
- * (a command root for group names, the `profile` level for profile names) —
- * literals of nested levels never reserve here. */
-export function reservedLiterals(group: Group): ReadonlySet<string> {
+/** The reserved literals of the passed command tree: every declared `word`
+ * plus every `then` enum value, at every level — the root and all nested
+ * `sub`s, deduplicated. `bare` and `fallback` rules contribute nothing — only
+ * literals the router matches against are reserved, so a literal declared
+ * before a fallback shadows data of the same name. Takes the command root —
+ * a nested group would derive a partial vocabulary and under-refuse. The
+ * router refuses a reserved word captured in a positional slot against this
+ * full vocabulary; your write gate owns creation-time exclusion beyond it. */
+export function reservedLiterals(command: Command): ReadonlySet<string> {
 	const literals = new Set<string>();
-	for (const rule of group.rules) {
-		if (rule.match.kind === "words") literals.add(rule.match.word);
-		if (rule.then) {
-			for (const value of rule.then.enum) literals.add(value);
+	const walk = (level: Group): void => {
+		for (const rule of level.rules) {
+			if (rule.match.kind === "words") literals.add(rule.match.word);
+			if (rule.then) {
+				for (const value of rule.then.enum) literals.add(value);
+			}
+			if (rule.sub) walk(rule.sub);
 		}
-	}
+	};
+	walk(command);
 	return literals;
 }

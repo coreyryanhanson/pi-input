@@ -29,7 +29,9 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
    acceptance oracle for rule 1.
 3. **Family-granular migration.** A command family routes through the spec only
    when all of its sub-levels migrate together. There is no `raw`/`rest` escape
-   hatch; handlers receive structured `args`/`flags` only.
+   hatch; handlers receive structured `args`/`flags`, plus the single `text`
+   field of a declared freeform tail (README, "Freeform tail") — a declared
+   field with declared grammar, not a catch-all.
 4. **Vocabulary stays caller-owned.** Error and notice wording lives in the
    consumer; the shared library owns structure only (pointers, usage lines,
    `reason` codes, `level`). Where §4 renames or generalizes a message, that is
@@ -134,6 +136,7 @@ interface Rule {
 	maxPositional?: number; // default 0; payload words allowed after `words`
 	subject?: boolean; // the first payload word is a free-form subject; the enum slot, when present, follows it
 	then?: { enum: readonly string[]; optional?: boolean }; // closed verb slot: validates the payload word after the subject (the trailing word when there is no subject)
+	freeform?: { label: string }; // raw remainder of the line after `--`; the label is the grammar label rendered as `… [-- <label>]` (README, "Freeform tail")
 	sub?: Group; // verb family nested under this rule (may end in a fallback)
 }
 
@@ -157,14 +160,18 @@ type Flags = ReadonlyMap<string, string | true>;
 
 ### The flag invariant
 
-**Any token starting with `--` is a flag, never a positional or payload — with
-no exceptions.** Value flags carry their value inline (`--code=abc`), so no
-token after a flag can ever be mistaken for a positional or a rule word:
+**Any token starting with `--` is a flag, never a positional or payload — the
+one exception is declared, not silent: a freeform tail's contents are literal
+text, and its separating `--` token is consumed as structure (README, "Freeform
+tail").** Value flags carry their value inline (`--code=abc`), so no token after
+a flag can ever be mistaken for a positional or a rule word:
 
-1. Check `words.includes("--help")` on the tokenized array **first** — a bare
-   `--help` token is help; a value can only carry the text `--help` via `=`
-   (`--code=--help` is a value, not help). Drop those tokens before the rest of
-   the pass.
+1. Split off a freeform tail at the first `--` token — the separator is
+   consumed, never a flag; the tail is set aside (the doom rule below decides
+   its fate) — then check `words.includes("--help")` on the head **first**: a
+   bare `--help` token in the head is help; a value can only carry the text
+   `--help` via `=` (`--code=--help` is a value, not help). Drop those tokens
+   before the rest of the pass.
 2. A declared bool flag is recognized bare (`--confirm`).
 3. A declared value flag must be `--name=value`; a bare `--name` is a
    missing-value error and `--name=` is an empty-value error.
@@ -172,16 +179,22 @@ token after a flag can ever be mistaken for a positional or a rule word:
    `unknown-flag`); `--confirm=true` on a bool flag is likewise unknown.
 5. The remainder are positionals.
 
-No escape hatch: no bare `--` terminator, no short `-x` flags, and no quoting
-exception — the tokenizer strips quotes, so `"--x"` is the same token as `--x`.
-Consequences: flags may appear anywhere; a payload token that starts with `--`
-is unaddressable and fails loud (`Unknown flag`), never silently routed as a
-value. The invariant binds producers as well: every emitter of flag syntax —
-help text, completion nudges, agent-tool hints — emits the `=` form, so nothing
-teaches a grammar the router rejects. File paths (the only realistic
-`--`-prefixed payload in the consumers) are addressed with the `./name`
-convention or an absolute path; profile names cannot begin with `-` once
-portal's regex is tightened (Phase 3), and domains and other name-shaped
+No escape hatch: no short `-x` flags and no quoting exception — the tokenizer
+strips quotes, so `"--x"` is the same token as `--x`. The `--` token is declared
+structure, not an escape hatch: a rule that declares a freeform tail terminates
+its structured grammar at the first `--` token, and every other `--` token dooms
+the line — the refusal renders the `Unknown flag --.` sentence, reason
+`unclaimed-tail`, at the site where the head terminates; the head's own judgment
+errors win, and a `--help` in the head still renders help at every tier.
+Consequences: flags may appear anywhere in the head; a payload token that starts
+with `--` is unaddressable and fails loud (`Unknown flag`), never silently
+routed as a value — the declared freeform tail is the one place `--`-prefixed
+tokens are text, by contract. The invariant binds producers as well: every
+emitter of flag syntax — help text, completion nudges, agent-tool hints — emits
+the `=` form, so nothing teaches a grammar the router rejects. File paths (the
+only realistic `--`-prefixed payload in the consumers) are addressed with the
+`./name` convention or an absolute path; profile names cannot begin with `-`
+once portal's regex is tightened (Phase 3), and domains and other name-shaped
 payloads cannot begin with `-`. No quoting inside a value: quotes open only at
 token start, so `--code="a b"` tokenizes as `--code="a` plus `b"` — the value is
 everything after the first `=`, quotes included — and `--code="abc"` stores
@@ -189,19 +202,31 @@ everything after the first `=`, quotes included — and `--code="abc"` stores
 quoting the whole flag token: `"--code=a b"` yields the value `a b`. Multi-word
 payloads stay positional words.
 
+The takeover is priced per consumer in §4: a line containing a `--` token
+refuses after the migration per the doom rule above; where its pre-migration
+outcome differed — a refusing site or reason shift, or a line that did not
+refuse before — the row names it.
+
 ### Routing
 
 ```text
-tokenize → note `--help` (drop the token, remember the request)
-        → ordered word match, skipping `--` tokens
+scan → split the token run at the first `--` token: the head is matched, the
+       tail is set aside — the separator is consumed at the entry, never
+       classified, and the tail never enters matching
+     → note `--help` in the head (drop the token, remember the request)
+     → ordered word match on the head's words
         → a remembered help request renders the deepest matched block — root
           usage, a sub's family block, or a matched rule's usage/`details`
           block — and stops, before flag resolution or arity checks
-        → recurse into sub, carrying the skipped `--` tokens; zero words left
+        → recurse into sub, carrying the separator's presence and the tail; zero
+          words left
           at a level runs that level's `bare` rule, else menu/help; words left
           with no match run that level's `fallback`, else the unknown-input
           error (carried flags diagnosed first) → resolve the carried flags
-          exactly once, against the rule that runs → Route
+          exactly once, against the rule that runs
+        → a line that contained a `--` token refuses (`Unknown flag --.`)
+          unless it ends in a freeform run, the head's own judgment error, or
+          a head `--help` → Route
 ```
 
 - There is no flag pass before matching. Flags are carried through recursion and
@@ -209,9 +234,10 @@ tokenize → note `--help` (drop the token, remember the request)
   never an intermediate sub-carrying rule — so `/web cookies remove x --confirm`
   resolves `--confirm` against `remove`'s declared set, not the flag-less
   `cookies` carrier.
-- The matcher skips every `--`-prefixed token as opaque. The remaining words are
-  still matched to find the **level**, so `/web cookies --help` renders the
-  `cookies` block rather than the top-level usage.
+- The matcher never sees a `--`-prefixed token: the separator is consumed at the
+  entry and the tail is amputated before any rule is consulted. The remaining
+  words are still matched to find the **level**, so `/web cookies --help`
+  renders the `cookies` block rather than the top-level usage.
 - With no words remaining at a level, that level's `bare` rule runs with
   `args: []` — the command's home behavior, not help. Where no `bare` rule is
   declared, the menu renders instead (the root menu at the top level, the family
@@ -238,26 +264,39 @@ tokenize → note `--help` (drop the token, remember the request)
 
 ```ts
 type Route<Path = string> =
-	| { kind: "run"; path: Path; args: string[]; flags: Flags }
-	| { kind: "help"; message: string; level: "info" }
+	| {
+			kind: "run";
+			path: Path;
+			args: string[];
+			flags: Flags;
+			text: string | undefined;
+	  } // `text` is the declared freeform tail: `undefined` unless the line carried `--` and the rule declares `freeform` ("" when the tail is committed but empty)
+	| { kind: "help"; path: string; message: string; level: "info" }
 	| {
 			kind: "error";
 			path: string;
 			reason: ErrorReason;
-			form: string; // the grammar form of the rule that rejected the input, or of the rejecting level for `unknown-input` and `unknown-flag`
+			form: string; // the rejecting rule's grammar form, or the level's when no rule claimed the line
 			message: string;
 			level: "error";
 	  };
 ```
 
 The error arm carries a structural `reason`
-(`"unknown-flag" | "missing-value" | "empty-value" | "arity" | "enum" | "empty-subject" | "unknown-input"`),
-the rejecting level's route-form `path` (`""` at the command root; it may name
-an intermediate level, so it is typed `string`, not the leaf-path union), and a
+(`"unknown-flag" | "unclaimed-tail" | "missing-value" | "empty-value" | "arity" | "enum" | "empty-subject" | "unknown-input" | "reserved"`),
+the rejecting site's route-form `path` (`""` at the command root; it may name an
+intermediate level, so it is typed `string`, not the leaf-path union), and a
 default-rendered `message`; a consumer may override the wording per reason
 without forking the router — the `path` field rebuilds the pointer for
 overridden wording and lets dispatch branch per family. This is also what lets a
-missing-value error say `use --code=<value>` instead of a bare refusal.
+missing-value error say `use --code=<value>` instead of a bare refusal. For
+`unknown-flag`, the default sentence may enumerate the rejecting level's `words`
+siblings that accept the offending token (`resolveFlags(sibling, [token])`
+succeeds; a `values` declarer counts only for its `=value` form, a bool declarer
+never for `--name=value`), up to three, each listed address itself a routable
+pointer replacing the trailing one; the enumeration is sentence-shaped, not
+carried data — `Route` gains no field, and a caller overriding the wording
+re-derives the walk from the spec it already holds.
 
 - Rules are evaluated in order; first match wins. A matched `words` rule owns
   the outcome — success or its own arity/flag error — so a failing words rule
@@ -300,7 +339,7 @@ missing-value error say `use --code=<value>` instead of a bare refusal.
 ```ts
 type Handler<Ctx, Path = string> = (
 	ctx: Ctx,
-	input: { path: Path; args: string[]; flags: Flags }
+	input: { path: Path; args: string[]; flags: Flags; text: string | undefined } // `text` is the declared freeform tail: requiredness is the handler's (narrow `text ?? ""`)
 ) => Promise<void>;
 ```
 
@@ -325,7 +364,9 @@ type Handler<Ctx, Path = string> = (
   own context; the router never dispatches on their behalf.
 - Handlers never see raw text — no `raw`/`rest` field exists. The router takes
   the string pi hands `registerCommand`; from there every level receives
-  structured `args`/`flags` only.
+  structured `args`/`flags` only. The single exception is a declared freeform
+  tail's `text` field — a declared field rendered in the grammar
+  (`… -- <label>`), not a raw catch-all; every other payload stays a word array.
 
 ### Help renderers
 
@@ -356,11 +397,13 @@ All read the same spec:
 Tiers: `<cmd> --help` is the one-line usage; bare `<cmd>` runs the command's
 `bare` rule where one is declared, else the menu; `<cmd> <family> --help` is the
 family block; a verb-level `--help` (`/web cookies import --help`) renders that
-rule's usage/`details` block; every error ends with a pointer. `--help` is
-universal (any `--` token position). Bare `help` is never a keyword: it stays a
-legal payload (`/api secrets help` queries the domain `help`). For a sub-level,
-the renderers take the route path (`cookies`) to build the usage line;
-`describe(command)` applies to the root command only.
+rule's usage/`details` block; every error ends with a pointer — except the
+enumerated unknown-flag shape, where each listed address _is_ the pointer (the
+capped shape keeps the level pointer). `--help` is universal in the head of the
+line (any token position before a `--` separator). Bare `help` is never a
+keyword: it stays a legal payload (`/api secrets help` queries the domain
+`help`). For a sub-level, the renderers take the route path (`cookies`) to build
+the usage line; `describeCommand(command)` applies to the root command only.
 
 ### Case policy
 
@@ -372,14 +415,22 @@ four consumers.
 
 Reservation is implicit in rule order: literal `words` rules declared before a
 `fallback` match first, so `all on|off` shadows a KB literally named `all` with
-no extra mechanism. For consumers that must also reserve names at data-creation
-time (tbox rejects reserved group names, portal reserves profile names),
-`reservedLiterals(group)` derives the set from the spec — the declared `words`
-plus every `then` enum value **at the passed level**. Reservation is
-level-scoped: a literal is matched only at the level that declares it, so a
-caller passes the level whose data creation it validates (tbox's root for group
-names, portal's `profile` level for profile names); nested levels' literals
-never reserve there.
+no extra mechanism. For consumers that also reserve data names (tbox rejects
+reserved group names, portal reserves profile names), `reservedLiterals(group)`
+derives the set from the spec — the word ∪ enum set of the whole passed command:
+the declared `words` plus every `then` enum value **anywhere in the passed
+command's tree**. Reservation is per command and tree-wide: spec words and
+supplied names are mutually exclusive — a caller passes the command's root and
+gets the full set, because a supplied name is never a word the command's grammar
+declares at any level (over-reservation fails loud; under-reservation fails
+latent — the future word that is not in today's tree). The router enforces this
+at addressing time — a reserved word captured in an unprefixed supplier slot is
+a structural refusal before any handler runs; a prefixed subject token claims
+its prefix rule and stays data; the consumer's write gate enforces the exclusion
+at creation, unconditionally. The exclusion never crosses commands — each
+command routes its own namespace — and covers words literals and enum values
+only: flag names live in the `--`-namespaced token class a bare name cannot
+occupy.
 
 ### Enum slots (`then`)
 
@@ -387,36 +438,41 @@ The `then` field on any rule that takes payload words validates a closed verb
 enum after the matched words:
 
 - Without `subject`, the enum word is the trailing payload word: the
-  first-payload slots (`install [chromium|firefox]`, `all on|off`), where the
-  enum is also the last word.
+  first-payload slots (`all on|off` in gnubrain), where the enum is also the
+  last word.
 - With `subject: true`, the first payload word is a free-form subject the router
   never validates against the enum, and the enum, when present, is the word
   after it — the verb-last slots (`<group> [on|off]`,
   `group <name> [edit|remove]`, `<name> [on|off]`, `+<toolset> [on|off]`).
 - The zero-payload case splits on whether `then` is required: a subject rule
-  with no payload word runs the handler with `args: []` when `optional: true`
-  (bare `/tbox group` keeps today's info-level usage output, not an error), and
-  is an under-arity refusal when `then` is required (bare `/kb <name>`); with
-  exactly the subject and `optional: true`, the rule runs with the subject alone
-  — the tri-state (bare `/tbox <group>` and bare `/tbox +<toolset>` describe).
-- `optional: true` admits the enum's absence (`install` bare prompts).
+  with no payload word runs the handler with `args: []` when `optional: true`,
+  and is an under-arity refusal when `then` is required (bare `/kb <name>`);
+  with exactly the subject and `optional: true`, the rule runs with the subject
+  alone — the tri-state (bare `/tbox group <name>` and bare `/tbox +<toolset>`
+  describe). A reshaped `group`-style sub carries no `subject`/`then`, so its
+  zero payload renders the generated family block, not a handler run.
+- `optional: true` admits the enum's absence (bare `/tbox +paint` describes;
+  bare `/tbox group <name>` describes).
 - The refusal is structural, not prose: the error quotes the rule's own `args`
   grammar plus the standard pointer, so vocabulary stays caller-owned.
 - Semantic validation never moves into the router: names like `<domain>`,
   `<name>`, `<guide>` are validated against live state and stay in handlers.
-- tbox's contextual `group list` reinterpretation needs no slot of its own: the
-  `group` rule runs with the subject `list` and no enum word, and the handler
-  keeps its `name === "list"` list-all check; `group list <junk>` is refused by
-  the enum slot.
+- tbox's `group` family needs no slot of its own: the reshaped `group` is a
+  sub-level whose `list` shorthand is declared grammar — a `words` rule beside
+  the name-capturing fallback, claimed before the fallback can capture it, and
+  the handler's `name === "list"` branch dies with the switch.
+  `group list <junk>` is an arity refusal (the `list` rule takes no payload);
+  the enum-slot example of a genuinely trailing payload word is the
+  `+<toolset> [on|off]` toggle, whose `on`/`off` follows the subject.
 
 ## 4. Behavior changes this forces
 
-| Repo     | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Changelog                   |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| tbox     | help constants → spec; guard → router checks; menu/description generated; the pointed `--global` misuse error becomes the generic unknown-flag error; toggle, `group <name> <junk>` and `group list <junk>` misuse errors become the generic enum refusals; group names `show`, `save` and `clear` stay unreserved (the derived set is level-scoped and equals today's 15 exactly); bare `/tbox focus` renders the generated `focus` family block instead of `FOCUS_USAGE`; bare `/tbox +` (empty toolset subject) becomes the word-prefix grammar refusal instead of `No toolset ""`; flags-only bare-level input (`/tbox --bogus`) becomes the unknown-flag error instead of the help dump; top-level enum-only reserved words (`on`, `off`, `edit`, `remove`, `release`, `restore`) become the fallback's handler-owned not-found error instead of the `Unknown subcommand` guard error; `src/reserved.ts` is deleted (the set is derived from the spec)                                                          | `### Changed`               |
-| host     | add `/api --help`; drop the bare `help` alias (un-shadows a domain named `help`); unknown subcommand moves from the switch's default arm to a declared terminal `fallback` (same status + menu + echo, now spec-declared) and no-argument misfires (`/api on junk`) and payload words beyond the declared arity (`secrets`/`verify`/`delete` silently ignore a third word today) and words beyond an echoed unknown subcommand become arity errors; pointers standardized; usage errors `warning` → `error`; oauth value flags move to `--flag=value` (`--code abc` → `--code=abc`) at the consumers _and_ the emitters — the `oauth-mint` escape-hatch hint, the paste and headless completion nudges and the `oauth` help strings re-emit `=` form, so nothing teaches the rejected space syntax; `bootstrap` becomes a sub (`bootstrap oauth <domain> <spec>`) whose bare-usage and unknown-mode outputs are preserved; bare multi-word specs are no longer re-joined, so a spec containing spaces must be quoted | `### Fixed` + `### Changed` |
-| portal   | quoting required for spaces in paths/names; `--confirm` becomes a flag and may appear anywhere; a flag-shaped token (`export --x`) becomes an unknown-flag error instead of silently naming the output file; profile names may no longer begin with `-` (`PROFILE_NAME_RE` tightened — a bug fix, accepted: a stored `defaultProfile` or existing profile whose name begins with `-` becomes invalid); three family help blocks; unknown verb and no-argument misfires (`/web on junk`) move from the switch's default arm to the declared terminal `fallback`, and words beyond the echoed unknown verb become arity errors (silently ignored today); bracket dumps → pointers; `install <other>` becomes the generic enum refusal; `browser-cookies.ts` "no quoting needed" comment flips                                                                                                                                                                                                                          | `### Added` + `### Changed` |
-| gnubrain | gains `--help`, unknown-flag errors and pointers; `USAGE`/`TOOLS_USAGE` → spec; wrong or missing `on\|off` verbs become the generic enum refusal; `dispatchKbCommand`'s input becomes pre-split tokens and its result vocabulary renames `severity` → `level` (exported-API break, no known external consumers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `### Added` + `### Changed` |
+| Repo     | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Changelog                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| tbox     | help constants → spec; guard → router checks; menu/description generated; the pointed `--global` misuse error becomes the spec-derived unknown-flag error — the known-on enumeration where a sibling accepts the flag (`show`/`restore --global` name `save` and `clear`), the generic sentence where none does (`--bogus`); toggle, `group <name> <junk>` and `group list <junk>` misuse errors become the generic enum refusals; group names may no longer be any `/tbox` command word (derived from the spec, tree-wide; the set additionally includes `show`, `save` and `clear`), and the router refuses such names at addressing time — legacy groups so named are unroutable, so uneditable and unremovable via commands (remedy: edit the groups file directly; see Breaking Changes), and no group can take a reserved name; bare `/tbox focus` renders the generated `focus` family block instead of `FOCUS_USAGE`; bare `/tbox group` renders the generated `group` family block instead of the `GROUP_USAGE` info notify; bare `/tbox +` (empty toolset subject) becomes the word-prefix grammar refusal instead of `No toolset ""`; flags-only bare-level input (`/tbox --bogus`) becomes the unknown-flag error instead of the help dump; top-level enum-only reserved words (`on`, `off`, `edit`, `remove`, `release`, `restore`) become the router's `reserved` refusal instead of the `Unknown subcommand` guard error — the guard's job moves into the shared verdict step, not into the handler; `src/reserved.ts` is deleted (the set is derived from the spec) | `### Changed` + `### Breaking Changes`               |
+| host     | add `/api --help`; drop the bare `help` alias (un-shadows a domain named `help`); unknown subcommand moves from the switch's default arm to a declared terminal `fallback` (same status + menu + echo, now spec-declared) and no-argument misfires (`/api on junk`) and payload words beyond the declared arity (`secrets`/`verify`/`delete` silently ignore a third word today) and words beyond an echoed unknown subcommand become arity errors; pointers standardized; usage errors `warning` → `error`; oauth value flags move to `--flag=value` (`--code abc` → `--code=abc`) at the consumers _and_ the emitters — the `oauth-mint` escape-hatch hint, the paste and headless completion nudges and the `oauth` help strings re-emit `=` form, so nothing teaches the rejected space syntax; `bootstrap` becomes a sub (`bootstrap oauth <domain> <spec>`) whose bare-usage and unknown-mode outputs are preserved; bare multi-word specs are no longer re-joined, so a spec containing spaces must be quoted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `### Fixed` + `### Changed`                          |
+| portal   | quoting required for spaces in paths/names; `--confirm` becomes a flag and may appear anywhere; a flag-shaped token (`export --x`) becomes an unknown-flag error instead of silently naming the output file; profile names may no longer begin with `-` (`PROFILE_NAME_RE` tightened — a bug fix, accepted: a stored `defaultProfile` or existing profile whose name begins with `-` becomes invalid); profile names may no longer be any `/web` command word (tree-derived from the spec — e.g. `on`, `import` or `session` become illegal; accepted breaking change: portal validates at use time, so a stored profile whose name collides becomes invalid at use and a colliding `defaultProfile` errors at config load — users rename), and the router refuses such names at addressing time (`/web profile import` → `reserved`); the use-time check remains for programmatic callers and `defaultProfile`; install's engine choice becomes flags (`/web install --chromium\|--firefox` replaces the positional `[chromium\|firefox]` — flag names never reserve, so the two likeliest profile-name collisions stay legal; the positional form `install chromium`becomes unknown-input; exclusivity of the pair is handler-owned); three family help blocks; unknown verb and no-argument misfires (`/web on junk`) move from the switch's default arm to the declared terminal`fallback`, and words beyond the echoed unknown verb become arity errors (silently ignored today); bracket dumps → pointers;`browser-cookies.ts` "no quoting needed" comment flips              | `### Added` + `### Changed` + `### Breaking Changes` |
+| gnubrain | gains `--help`, unknown-flag errors and pointers; `USAGE`/`TOOLS_USAGE` → spec; wrong or missing `on\|off` verbs become the generic enum refusal; `dispatchKbCommand`'s input becomes pre-split tokens and its result vocabulary renames `severity` → `level` (exported-API break, no known external consumers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `### Added` + `### Changed`                          |
 
 Lockstep: host and portal ship in one `pi-lean-dimension` release, so the code
 lands host-first but nothing is released until both sides are migrated.
@@ -454,7 +510,7 @@ discovered on one repo, not three.
 3. Read the §13.1 tbox sketch and §4's tbox row.
 4. Golden-output snapshot: today's output for ~30 invocations per command family
    — bare, each `--help` tier, misuse arms, unknown-verb echoes (e.g.
-   `/tbox group`, `/tbox +paint`, `/tbox defaults save --global`,
+   `/tbox group`, `/tbox +paint`, `/tbox defaults show --global`,
    `/tbox group list junk`). Keep it as a runnable fixture file.
 
 ### Edits
@@ -466,10 +522,25 @@ discovered on one repo, not three.
    switch with one spec + handlers.
 2. `focus` becomes a sub-spec (`off | release | <group> | <+toolset>`) so both
    verbs are derivable literals.
-3. Delete `src/reserved.ts`; `groups.ts` calls `reservedLiterals(spec)`. Add a
-   test asserting the derived set equals today's 15-word `RESERVED_WORDS`
-   exactly (level-scoped — the `defaults` sub's literals never reserve at the
-   root; §13.1).
+3. Delete `src/reserved.ts`; group-name validation (`groups.ts` and
+   `config/settings-reader.ts`'s `writeGroup` gate) calls
+   `reservedLiterals(spec)`, gated on creation only — **unconditional**: every
+   reserved name refused at every write, no existence lookup, no grandfathering,
+   no `_override` special case (`removeGroup` needs no check). Handler lookup
+   needs no reserved machinery at all: every reserved-word capture is refused at
+   the router, so `resolveGroup` is untouched and the lying create-hint
+   (`group edit` / `group <reserved> edit` reaching `editGroup`) becomes
+   unreachable; `editGroup`'s pre-picker check shrinks to the `+` arm — a
+   `+`-prefixed name is not a set member, so the router passes it and the write
+   gate's `+` check still warrants the courtesy. The built spec lives in a leaf
+   module (`src/spec.ts`, importing only pi-input) so `groups.ts`,
+   `config/settings-reader.ts` and `index.ts` can all import it without a cycle
+   — `settings-reader.ts` is low-level and widely imported; injecting the set at
+   registration instead would break existing `writeGroup` callers and tests. Add
+   a test asserting the derived set is a **superset of a frozen copy of today's
+   15-word `RESERVED_WORDS` held inside the test file** (tree-scoped; the built
+   spec's exact set is pinned by the fixture, not forced to equal today's list;
+   §13.1).
 4. `src/defaults.ts`'s `DEFAULTS_HELP` becomes a sub-spec whose `bare` rule
    delegates to `show`; the pure `handleDefaults` core switches its input from a
    raw string to structured tokens, staying testable without a text seam.
@@ -481,6 +552,15 @@ discovered on one repo, not three.
 
 - Diff the migrated output against the snapshot: must equal §4's tbox row and
   nothing else.
+- The superset oracle (edit 3): the derived set ⊇ the frozen 15-word copy; the
+  unconditional gate refuses every reserved name at `writeGroup`, including
+  overwrites of existing entries, and a non-reserved name still writes.
+- The group sub-level shape (§13.1): `group list` routes to list-all;
+  `group list <junk>` is an arity refusal; `group <name> edit` routes;
+  `group edit` and `group <reserved> edit` refuse at the router with no
+  create-hint; bare `/tbox group` renders the generated `group` family block,
+  not the `GROUP_USAGE` info notify. Router-refusal wording itself is pinned by
+  pi-input's tests; the snapshot diff prices the message deltas.
 - `npm test`, `npm run typecheck`, including the rule-12 completions test.
 
 ### Checkpoint (mandatory, blocks Phases 2–4)
@@ -489,22 +569,29 @@ If the migration needed any spec field beyond the `Match` kinds, `then`, and
 `flags`, stop and revisit the spec before proceeding: discovering the spec's
 limits here is cheaper than on three repos. Record the outcome (no changes
 needed, or the spec revision and its ripple through the other phases) before
-starting Phase 2.
+starting Phase 2. The record states: `reservedLiterals` is tree-scoped; the
+exclusion is enforced by the router at addressing and the write gate at
+creation; no spec field is added; the exact-count preservation goal is dropped
+in favor of the superset assertion.
 
 ## 7. Spec sketches — portal
 
 ### 7.1 `/web`
 
 Level 1 is a closed set; `cookies`/`profile` are `sub`s and `install` is a
-one-argument rule (it still gets its own help block); bare `/web` is a `bare`
-rule rendering the live status + menu (`browser-toggle.ts:289-305`); a terminal
-`fallback` keeps the unknown-verb menu echo as a declared rule:
+closed verb whose engine choice is flags — `--chromium`/`--firefox` instead of a
+positional enum, so the two likeliest profile-name collisions stay legal (flag
+names never reserve); the flags are the non-TUI escape hatch for a rare
+operation, and the pair's exclusivity is handler-owned (the router accepts both,
+as with any bool flags); bare `/web` is a `bare` rule rendering the live
+status + menu (`browser-toggle.ts:289-305`); a terminal `fallback` keeps the
+unknown-verb menu echo as a declared rule:
 
 ```ts
 const web = defineCommand({
 	name: "web",
 	usage:
-		"on | off | learn | profile | cookies | install [chromium|firefox] | status",
+		"on | off | learn | profile | cookies | install [--chromium|--firefox] | status",
 	rules: [
 		{ id: "home", match: { kind: "bare" } }, // bare /web: live status + menu
 		{ id: "on", match: { kind: "words", word: "on" } },
@@ -514,9 +601,10 @@ const web = defineCommand({
 		{
 			id: "install",
 			match: { kind: "words", word: "install" },
-			args: "[chromium|firefox]",
-			maxPositional: 1,
-			then: { enum: ["chromium", "firefox"], optional: true }
+			args: "[--chromium|--firefox]",
+			flags: { known: ["chromium", "firefox"] }
+			// bare /web install opens the dialog (zero payload); the flags select
+			// directly in non-TUI contexts — exclusivity is handler-owned
 		},
 		{
 			id: "profile",
@@ -730,7 +818,8 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
 
 1. Add the two family sub-specs (`cookies`, `profile` — each with a `bare` rule
    delegating to `list`) plus the `install` rule with its own help block and its
-   `[chromium|firefox]` `then` enum.
+   `--chromium`/`--firefox` flags (the positional engine form is dropped —
+   §7.1).
 2. Add the `/web` `bare` home rule (live status + menu,
    `browser-toggle.ts:289-305`), the top-level `/web --help` tier, one menu
    line, and the terminal `fallback` replacing the switch's default arm (menu +
@@ -740,26 +829,33 @@ help block. Bare `/api` is a `bare` rule rendering the short status + menu
 4. Delete `cookie-curate.ts`'s `splitConfirm`; `--confirm` becomes a flag and
    may appear anywhere.
 5. Replace `storage-state.ts`'s hand-synced `RESERVED_PROFILE_NAMES` with
-   `reservedLiterals(profileSpec)` (the profile level's `Group`), tested to
-   equal today's eight names; `browser-profile.ts`'s reserved-names line in the
-   error string is asserted equal to the derived set in the same test.
-6. Tighten `PROFILE_NAME_RE` to reject a leading hyphen
+   `reservedLiterals(webSpec)` (the command root — tree-wide), tested to be a
+   **superset of today's eight names** (the §7 sketches derive **19** — 21
+   double-counts the shared `list`/`clear`; the built spec's fixture pins the
+   exact set); `browser-profile.ts`'s enumerated reserved-names line is reworded
+   to the policy sentence ("profile names can't be /web command words — see /web
+   --help") instead of a hand-copy.
+6. Convert pi-input's `web` test fixture `install` to flags (dropping the `then`
+   enum) so the fixture keeps mirroring the consumer — the fixture's
+   reservation-test pin updates 21 → 19 with it.
+7. Tighten `PROFILE_NAME_RE` to reject a leading hyphen
    (`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$`) and update its error message — the
    accepted bug fix behind §4's portal row. `sanitizeProfileName` also runs on
    `defaultProfile` at config load (`plugin-config.ts:129`), so a stored
    leading-hyphen default errors at load.
-7. Update the `browser-cookies.ts` "no quoting needed" comment (it flips) and
+8. Update the `browser-cookies.ts` "no quoting needed" comment (it flips) and
    the README tables.
-8. Wire `argumentCompletions` with real suppliers for every free-form slot the
+9. Wire `argumentCompletions` with real suppliers for every free-form slot the
    spec declares (rule 12).
 
 ### Gates
 
 - `npm test` in `pi-lean-portal`, covering: quoted path import/export;
   `export --help` writes nothing; `remove --confirm <name>`; `profile --help`
-  does not switch profiles; bare `/web cookies` lists; unknown `/web bogus`
-  still renders status + menu + echo; leading-hyphen profile names rejected; the
-  rule-12 completions test.
+  does not switch profiles; bare `/web cookies` lists; `install --chromium`
+  selects the engine directly and `install chromium` is refused (unknown-input
+  fallback); unknown `/web bogus` still renders status + menu + echo;
+  leading-hyphen profile names rejected; the rule-12 completions test.
 - Repo-root `npm run typecheck`, `npm run lint`, `npm run fmt:check`.
 - Changelog under `Added` + `Changed`.
 - Manual TUI smoke.
@@ -842,9 +938,12 @@ misuse-wording change); `focus` is a `sub`
 then a one-word `fallback` for the target, so both verbs are derivable literals;
 its `<+toolset>` payloads, and `solo`'s, keep payload-position `+` handling —
 handler-owned data, unchanged by the migration); `group` is
-`{ kind: "words", word: "group" }` with `subject: true`, `maxPositional: 2` and
-`then: { enum: ["edit", "remove"], optional: true }` (`<name> [edit|remove]`);
-the `<group> on|off` toggle is a `fallback` rule with `subject: true`,
+`{ kind: "words", word: "group", sub: … }` whose level declares `list` as a
+`words` rule beside a subject-shaped `fallback` (`args: "<name> [edit|remove]"`,
+`then: { enum: ["edit", "remove"], optional: true }`) — the list-all shorthand
+is claimed grammar, never a captured subject, and bare `/tbox group` renders the
+generated `group` family block instead of the `GROUP_USAGE` info notify; the
+`<group> on|off` toggle is a `fallback` rule with `subject: true`,
 `maxPositional: 2` and the same optional `on|off` enum (bare `<group>`
 describes). The `defaults` sub declares a `bare` rule delegating to `show` (bare
 `/tbox defaults` runs show today, `defaults.ts:254`); bare `/tbox` keeps the

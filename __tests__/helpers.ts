@@ -1,7 +1,6 @@
 /**
- * Shared assertion helpers for the completion fixture matrices: every row
- * asserts the exact `value` strings the callback returns, or null where the
- * popup stays shut.
+ * Shared test helpers: completion matrix rows, route narrowing, and the
+ * liveness sweep.
  */
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import {
@@ -10,6 +9,7 @@ import {
 	type Command,
 	type CompletionSuppliers,
 	type Group,
+	type Route,
 } from "../src/command/index.ts";
 import { tokenize } from "../src/command/parse.ts";
 import { joinAddr } from "../src/command/spec.ts";
@@ -37,6 +37,32 @@ export async function expectRow(
 	expect(await valuesOf(complete, prefix), JSON.stringify(prefix)).toEqual([
 		...expected,
 	]);
+}
+
+/** Narrow a route to one arm, throwing with the whole route on any other
+ * kind, so the test body reads the arm's fields without a guard line per
+ * assertion. The kind assertion is the failure; the cast carries only the
+ * narrowing TS cannot express on a generic union — the guard has already
+ * thrown on every other arm. */
+export function asRun<R extends Route<string>>(
+	r: R,
+): Extract<R, { kind: "run" }> {
+	if (r.kind !== "run") throw new Error(JSON.stringify(r));
+	return r as Extract<R, { kind: "run" }>;
+}
+
+export function asHelp<R extends Route<string>>(
+	r: R,
+): Extract<R, { kind: "help" }> {
+	if (r.kind !== "help") throw new Error(JSON.stringify(r));
+	return r as Extract<R, { kind: "help" }>;
+}
+
+export function asError<R extends Route<string>>(
+	r: R,
+): Extract<R, { kind: "error" }> {
+	if (r.kind !== "error") throw new Error(JSON.stringify(r));
+	return r as Extract<R, { kind: "error" }>;
 }
 
 /** Route's verdict on a completed line, for the liveness sweep: null when the

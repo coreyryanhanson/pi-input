@@ -5,18 +5,19 @@ import {
 	CommandPaths,
 	defineCommand,
 	defineGroup,
-	describe as describeCommand,
+	describeCommand,
 	Handlers,
 	helpText,
+	menuLines,
 	pointer,
 	reservedLiterals,
 	route,
 	type Rule,
-	type Route,
 	usageLine,
 } from "../src/command/index.ts";
+import { acceptsWord } from "../src/command/matching.ts";
 import { describe, expect, test } from "vitest";
-import { expectRow, sweepLiveness } from "./helpers.ts";
+import { asError, asHelp, asRun, expectRow, sweepLiveness } from "./helpers.ts";
 
 // Main engine fixture: /web with two verb families.
 const cookies = defineGroup({
@@ -278,11 +279,13 @@ describe("route: help tiers", () => {
 	test("--help at the root renders the root usage, even where a bare rule exists", () => {
 		const r = asHelp(route(web, "--help"));
 		expect(r.level).toBe("info");
+		expect(r.path).toBe("");
 		expect(r.message).toContain(`Usage: /web ${web.usage}`);
 	});
 
 	test("--help with a family word renders the family block, not the root", () => {
 		const r = asHelp(route(web, "cookies --help"));
+		expect(r.path).toBe("cookies");
 		expect(r.message).toContain(`Usage: /web cookies ${cookies.usage}`);
 		expect(r.message).toContain(
 			"  /web cookies remove <name> --help — remove one cookie",
@@ -297,6 +300,7 @@ describe("route: help tiers", () => {
 		const over = route(web, "cookies import a b --help");
 		expect(over).toMatchObject({
 			kind: "help",
+			path: "cookies/import",
 			message: "Usage: /web cookies import [file]",
 		});
 	});
@@ -350,16 +354,19 @@ describe("route: bare rules", () => {
 
 	test("a level without a bare rule renders the menu/help block", () => {
 		const r = asHelp(route(bareless, ""));
+		expect(r.path).toBe("");
 		expect(r.message).toContain("Usage: /bareless on | off");
 		expect(r.message).toContain("  /bareless on --help — turn on");
 	});
 
 	test("flags-only input at a level with a bare rule resolves against the bare rule", () => {
-		// cookies' bare rule declares no flags, so --confirm is unknown.
+		// Three words siblings declare it: enumerated, no pointer.
 		const r = asError(route(web, "cookies --confirm"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("cookies/home");
-		expect(r.message).toBe("Unknown flag --confirm. See: /web cookies --help.");
+		expect(r.message).toBe(
+			"Unknown flag --confirm for /web cookies. Known on: /web cookies clear, /web cookies remove, /web cookies forget.",
+		);
 	});
 
 	test("flags-only input at a level without a bare rule is an error, not the menu", () => {
@@ -623,6 +630,23 @@ describe("route: a trailing then slot moves as words commit", () => {
 			"set junk --help ",
 		]);
 	});
+
+	test("the completer drops the enum offers once a reserved word sits in the slot", async () => {
+		// "on" commits as the moving slot's exempt word; committing an enum
+		// word after it demotes "on" to data, so the enum offers go dead.
+		const complete = argumentCompletions(tailish);
+		await expectRow(complete, "set on ", ["set on --help "]);
+	});
+
+	test("the offer test rejects a word that would demote a committed reserved word", () => {
+		// The predicate both offer branches read: committing "off" demotes the
+		// committed "on" out of its exemption, so the offer is refused.
+		const rule = tailish.rules[0] as Rule;
+		const reserved = reservedLiterals(tailish);
+		expect(acceptsWord(rule, ["on"], "off", reserved)).toBe(false);
+		// Clean data behind the offered word stays live.
+		expect(acceptsWord(rule, ["junk"], "on", reserved)).toBe(true);
+	});
 });
 
 describe("route: value flags and the = grammar", () => {
@@ -707,18 +731,297 @@ describe("route: the flag invariant", () => {
 	});
 });
 
-describe("route: free-form payloads", () => {
-	test("a quoted path with spaces arrives as one argument", () => {
-		const r = asRun(route(web, 'cookies import "/tmp/my cookies.txt"'));
-		expect(r.args).toEqual(["/tmp/my cookies.txt"]);
+// Four words siblings declare --f, a fifth does not: the cap case.
+const manyish = defineCommand({
+	name: "manyish",
+	usage: "a | b | c | d | e",
+	rules: [
+		{ id: "a", match: { kind: "words", word: "a" }, flags: { known: ["f"] } },
+		{ id: "b", match: { kind: "words", word: "b" }, flags: { known: ["f"] } },
+		{ id: "c", match: { kind: "words", word: "c" }, flags: { known: ["f"] } },
+		{ id: "d", match: { kind: "words", word: "d" }, flags: { known: ["f"] } },
+		{ id: "e", match: { kind: "words", word: "e" } },
+	],
+});
+
+// A bare sibling that declares the flag a words sibling rejects: enumerated,
+// its address — the level itself — typeable with the token.
+const mixedish = defineCommand({
+	name: "mixedish",
+	usage: "a | +t<toolset>",
+	rules: [
+		{ id: "home", match: { kind: "bare" }, flags: { known: ["v"] } },
+		{ id: "a", match: { kind: "words", word: "a" } },
+		{
+			id: "toolset",
+			match: { kind: "word-prefix", prefix: "+t" },
+			args: "+t<toolset>",
+			maxPositional: 1,
+			flags: { known: ["v"] },
+		},
+	],
+});
+
+describe("route: unknown-flag sibling enumeration", () => {
+	test("more than three accepting siblings cap the list at the family block", () => {
+		const r = asError(route(manyish, "e --f"));
+		expect(r.reason).toBe("unknown-flag");
+		expect(r.path).toBe("e");
+		expect(r.message).toBe(
+			"Unknown flag --f for /manyish e. See: /manyish --help.",
+		);
+	});
+
+	test("a bare sibling that accepts the token is enumerated — its address is the level itself", () => {
+		const r = asError(route(mixedish, "a --v"));
+		expect(r.message).toBe(
+			"Unknown flag --v for /mixedish a. Known on: /mixedish.",
+		);
+		// The listed address typed with the token runs; the word-prefix sibling
+		// also declares --v but stays unlisted — its address is the bare prefix,
+		// and prefix plus token is an empty-subject error, not a run.
+		expect(route(mixedish, "--v")).toMatchObject({ kind: "run" });
+		expect(asError(route(mixedish, "+t --v")).reason).toBe("empty-subject");
+	});
+
+	test("flags carried to a level with no bare rule enumerate at the epilogue", () => {
+		const r = asError(route(tboxish, "--flat"));
+		expect(r.message).toBe(
+			"Unknown flag --flat for /tboxish. Known on: /tboxish list.",
+		);
+	});
+
+	test("every enumerated address accepts the offending token when typed back", () => {
+		for (const verb of ["clear", "remove", "forget"]) {
+			expect(route(web, `cookies ${verb} --confirm`)).toMatchObject({
+				kind: "run",
+				flags: new Map([["confirm", true]]),
+			});
+		}
+	});
+});
+
+// The freeform tail: after a `--` separator the raw remainder is one text
+// field — unsplit, undecoded, flag-free — amputated at the entry before any
+// rule is consulted. A bare `--` on a rule without the field refuses with
+// the `Unknown flag --.` sentence; the head's own errors outrank it.
+const notish = defineCommand({
+	name: "notish",
+	usage: "add [--loud] [-- <message>]",
+	rules: [
+		{
+			id: "add",
+			match: { kind: "words", word: "add" },
+			flags: { known: ["loud"] },
+			freeform: { label: "<message>" },
+		},
+	],
+});
+
+const wideish = defineCommand({
+	name: "wideish",
+	usage: "<a> <b> <c>",
+	rules: [
+		{
+			id: "hold",
+			match: { kind: "fallback" },
+			args: "<a> <b> <c>",
+			maxPositional: 3,
+		},
+	],
+});
+
+const sendish = defineCommand({
+	name: "sendish",
+	usage: "send <target> [on|off] [-- <note>]",
+	rules: [
+		{
+			id: "send",
+			match: { kind: "words", word: "send" },
+			args: "<target> [on|off]",
+			subject: true,
+			maxPositional: 2,
+			then: { enum: ["on", "off"], optional: true },
+			freeform: { label: "<note>" },
+		},
+	],
+});
+
+const fallbackish = defineCommand({
+	name: "fallbackish",
+	usage: "<group> [-- <message>]",
+	rules: [
+		{
+			id: "say",
+			match: { kind: "fallback" },
+			args: "<group>",
+			maxPositional: 1,
+			freeform: { label: "<message>" },
+		},
+	],
+});
+
+const prefixish = defineCommand({
+	name: "prefixish",
+	usage: "+<toolset> [-- <message>]",
+	rules: [
+		{
+			id: "tool",
+			match: { kind: "word-prefix", prefix: "+" },
+			args: "+<toolset>",
+			maxPositional: 1,
+			freeform: { label: "<message>" },
+		},
+	],
+});
+
+const notebare = defineCommand({
+	name: "notebare",
+	usage: "[-- <message>]",
+	rules: [
+		{
+			id: "note",
+			match: { kind: "bare" },
+			freeform: { label: "<message>" },
+		},
+	],
+});
+
+describe("route: freeform tail", () => {
+	test("the raw tail reaches the run as text, whitespace and quotes intact", () => {
+		const r = asRun(route(notish, "add -- hello  world "));
+		expect(r.text).toBe("hello  world ");
+		const led = asRun(route(notish, "add -- \t x"));
+		expect(led.text).toBe("x"); // one whole leading run, no more
+		const mid = asRun(route(notish, "add -- a \t b"));
+		expect(mid.text).toBe("a \t b");
+		const quoted = asRun(route(notish, 'add -- "quoted note" C:\\path'));
+		expect(quoted.text).toBe('"quoted note" C:\\path');
+	});
+
+	test("a quoted -- is the separator, as the flag token it would refuse as", () => {
+		const r = asRun(route(notish, 'add "--" body'));
+		expect(r.text).toBe("body");
+	});
+
+	test("a -- typed inside an unterminated quote is not the separator", () => {
+		// The recovery re-read is text, not structure: the -- stays a flag
+		// token and the line refuses as unknown-flag, never amputating a tail
+		// out of the quoted region.
+		const r = asError(route(sendish, 'send "a -- on'));
+		expect(r.reason).toBe("unknown-flag");
+		expect(r.message).toBe("Unknown flag --. See: /sendish send --help.");
+	});
+
+	test("only the first -- is the separator; a second one is data", () => {
+		const r = asRun(route(notish, "add -- a -- b"));
+		expect(r.text).toBe("a -- b");
+	});
+
+	test("a freeform run carries the tail as text: undefined without the separator, empty when committed-but-empty", () => {
+		const body = asRun(route(notebare, "-- body"));
+		expect(body.text).toBe("body");
+		const bare = asRun(route(notebare, ""));
+		expect(bare.text).toBe(undefined);
+		const empty = asRun(route(notebare, "--"));
+		expect(empty.text).toBe("");
+		const spaced = asRun(route(notebare, "-- "));
+		expect(spaced.text).toBe("");
+		const plain = asRun(route(notish, "add"));
+		expect(plain.text).toBe(undefined);
+	});
+
+	test("flags before the separator resolve against the rule's own flags", () => {
+		const ok = asRun(route(notish, "add --loud -- note"));
+		expect(ok.flags).toEqual(new Map([["loud", true]]));
+		expect(ok.text).toBe("note");
+		const bad = asError(route(notish, "add --bogus -- y"));
+		expect(bad.reason).toBe("unknown-flag");
+		expect(bad.message).toBe("Unknown flag --bogus. See: /notish add --help.");
+	});
+
+	test("--help in the head wins at every tier even with a separator present", () => {
+		expect(route(notish, "add --help -- x")).toMatchObject({ kind: "help" });
+		expect(route(web, "--help -- x")).toMatchObject({ kind: "help" });
+	});
+
+	test("--help in the tail is text on a freeform rule", () => {
+		const free = asRun(route(notish, "add -- --help"));
+		expect(free.text).toBe("--help");
+	});
+
+	test("a bare -- on a rule without freeform refuses at the run site at every tier, never at a menu", () => {
+		const rows: Array<[string, string]> = [
+			// [line, message] — leaf, root and sub-level sites.
+			["on -- x", "Unknown flag --. See: /web on --help."],
+			["-- body", "Unknown flag --. See: /web --help."],
+			["cookies -- show edit", "Unknown flag --. See: /web cookies --help."],
+		];
+		for (const [line, message] of rows) {
+			const r = asError(route(web, line));
+			expect(r.reason).toBe("unclaimed-tail");
+			expect(r.message).toBe(message);
+		}
+		// The multi-level descent refuses at the sub level instead of its menu.
+		const sub = asError(route(web, "cookies -- show edit"));
+		expect(sub.path).toBe("cookies/home");
+		expect(sub.form).toBe("web cookies");
+		const bare = asError(route(bareless, "-- x"));
+		expect(bare.reason).toBe("unclaimed-tail");
+		expect(bare.message).toBe("Unknown flag --. See: /bareless --help.");
+		// The epilogue site: the level's path and form, not a rule's.
+		expect(bare.path).toBe("");
+		expect(bare.form).toBe("bareless on | off");
+	});
+
+	test("the tail's word does not count toward the payload", () => {
+		// The tail's word is not payload: three head words fit maxPositional 3,
+		// so the line refuses at the rule's site.
+		const r = asError(route(wideish, "a b c -- d"));
+		expect(r.reason).toBe("unclaimed-tail");
+		expect(r.message).toBe("Unknown flag --. See: /wideish --help.");
+		// A head that still dies on its own keeps its judgment: arity outranks.
+		const over = asError(route(wideish, "a b c d -- e"));
+		expect(over.reason).toBe("arity");
+	});
+
+	test("head judgment errors outrank the refusal", () => {
+		// The enum mismatch dies at the claimed rule before the tail decision.
+		const enumDead = asError(route(kbish, "all bogus -- y"));
+		expect(enumDead.reason).toBe("enum");
+		expect(enumDead.message).toBe(
+			'Expected /kbish all on|off; got "bogus". See: /kbish all --help.',
+		);
+	});
+
+	test("composition: the then slot judges the pre-separator payload only", () => {
+		const run = asRun(route(sendish, "send alice on -- remember the milk"));
+		expect(run.args).toEqual(["alice", "on"]);
+		expect(run.text).toBe("remember the milk");
+		// A then value after the separator is data, not the slot.
+		const tailSlot = asRun(route(sendish, "send alice -- on"));
+		expect(tailSlot.args).toEqual(["alice"]);
+		expect(tailSlot.text).toBe("on");
+		const slotDead = asError(route(sendish, "send alice bogus -- x"));
+		expect(slotDead.reason).toBe("enum");
+	});
+
+	test("a reserved word in the tail routes as data", () => {
+		const data = asRun(route(sendish, "send alice -- status"));
+		expect(data.text).toBe("status");
+	});
+
+	test("fallback and word-prefix rules run their freeform tail", () => {
+		const fb = asRun(route(fallbackish, "group -- note"));
+		expect(fb.args).toEqual(["group"]);
+		expect(fb.text).toBe("note");
+		const px = asRun(route(prefixish, "+edit -- m"));
+		expect(px.args).toEqual(["edit"]);
+		expect(px.text).toBe("m");
 	});
 });
 
 describe("help renderers", () => {
-	test("usageLine renders the root usage", () => {
-		expect(usageLine(web)).toBe(`Usage: /web ${web.usage}`);
-	});
-
 	test("usageLine renders a family's usage", () => {
 		expect(usageLine(web, "cookies")).toBe(
 			`Usage: /web cookies ${cookies.usage}`,
@@ -801,7 +1104,7 @@ describe("help renderers", () => {
 		);
 	});
 
-	test("describe renders the grammar from the spec", () => {
+	test("describeCommand renders the grammar from the spec", () => {
 		expect(describeCommand(web)).toBe(
 			"/web on | off | learn | profile | cookies | install [chromium|firefox] | status",
 		);
@@ -812,6 +1115,32 @@ describe("help renderers", () => {
 		expect(() => usageLine(web, "cookies/bogus")).toThrow();
 		expect(() => usageLine(web, "cookies/remove/extra")).toThrow();
 		expect(() => pointer(web, "bogus")).toThrow();
+	});
+
+	test("a freeform tail renders the declared suffix, and the menu line keeps --help outside it", () => {
+		const note = defineCommand({
+			name: "note",
+			usage: "take a note",
+			rules: [
+				{
+					id: "add",
+					match: { kind: "bare" },
+					summary: "take a note",
+					freeform: { label: "<message>" },
+				},
+			],
+		});
+		expect(usageLine(note, "add")).toBe("Usage: /note [-- <message>]");
+		expect(helpText(note, "add")).toBe("Usage: /note [-- <message>]");
+		// menuLines composes the bare form (address plus args) with a trailing
+		// --help, which sits where the tail would go; formOf keeps the tail.
+		expect(menuLines(note)).toEqual(["  /note --help — take a note"]);
+	});
+
+	test("an error route's form renders the freeform suffix", () => {
+		const err = asError(route(fallbackish, "a b"));
+		expect(err.reason).toBe("arity");
+		expect(err.form).toBe("fallbackish <group> [-- <message>]");
 	});
 });
 
@@ -856,12 +1185,9 @@ describe("route: display round-trip", () => {
 	});
 
 	test("a bare rule's pointer routes back to its level's help", () => {
-		roundTrips(
-			web,
-			"cookies --confirm",
-			"/web cookies",
-			helpText(web, "cookies"),
-		);
+		// No sibling declares --nope, so this sentence keeps the pointer the
+		// enumerated one drops.
+		roundTrips(web, "cookies --nope", "/web cookies", helpText(web, "cookies"));
 	});
 
 	test("a fallback's pointer routes back to its level's help", () => {
@@ -878,29 +1204,145 @@ describe("route: display round-trip", () => {
 });
 
 describe("reservedLiterals", () => {
-	test("derives the declared words plus enum values at one level, excluding bare and fallback rules", () => {
+	test("derives words plus enum values, excluding a fallback's selector", () => {
 		const literals = [...reservedLiterals(tboxish)].sort();
-		// words: list, group; enums: on, off, edit, remove. Bare and fallback
-		// rules contribute no selector words; the word-prefix rule's enum does.
+		// words: list, group; enums: on, off, edit, remove. The fallback rule
+		// contributes no selector words; the word-prefix rule's enum does.
 		expect(literals).toEqual(["edit", "group", "list", "off", "on", "remove"]);
 	});
 
-	test("collects literals of the passed level only — reservation is level-scoped", () => {
+	test("collects the literals of the whole tree — reservation is tree-scoped", () => {
 		const literals = [...reservedLiterals(web)].sort();
-		// root-level words and enums only: the cookies and profile words belong
-		// to the root level; the subs' own literals (list, clear, create, …)
-		// never reserve at the root level.
+		// every level's words and enums: the root's seven words plus install's
+		// enum, the cookies and profile subs' words; `list` and `clear` are
+		// shared by both subs and counted once.
 		expect(literals).toEqual([
 			"chromium",
+			"clear",
+			"clear-all",
 			"cookies",
+			"create",
+			"delete",
+			"export",
 			"firefox",
+			"forget",
+			"import",
 			"install",
 			"learn",
+			"list",
+			"none",
 			"off",
 			"on",
 			"profile",
+			"prune",
+			"remove",
+			"session",
 			"status",
 		]);
+	});
+});
+
+describe("route: reserved words in supplier slots", () => {
+	test("a reserved word captured by the root fallback is refused before any handler", () => {
+		// "edit" is the group rule's enum value — tree-reserved, unclaimed at
+		// the root, so the fallback captures it and the judge refuses it.
+		const r = asError(route(tboxish, "edit on"));
+		expect(r.reason).toBe("reserved");
+		expect(r.path).toBe("");
+		expect(r.form).toBe(
+			"tboxish list [--flat] | +<toolset> [on|off] | group <name> [edit|remove] | <group> [on|off]",
+		);
+		// Rendered byte-identically to unknown-input — same sentence, same level
+		// site; `reason` is the only carrier of the distinction.
+		expect(r.message).toBe("Unknown input for /tboxish. See: /tboxish --help.");
+	});
+
+	test("a cross-level word captured as a sub-level subject is refused", () => {
+		const r = asError(route(web, "profile import"));
+		expect(r.reason).toBe("reserved");
+		expect(r.path).toBe("profile");
+		expect(r.message).toBe(
+			"Unknown input for /web profile. See: /web profile --help.",
+		);
+	});
+
+	test("an own-enum value typed into the subject slot is refused — no value-based exemption", () => {
+		const r = asError(route(tboxish, "group edit"));
+		expect(r.reason).toBe("reserved");
+		// The same word at the enum slot it names is the declared grammar: green.
+		const green = asRun(route(tboxish, "group g1 edit"));
+		expect(green.args).toEqual(["g1", "edit"]);
+	});
+
+	test("a trailing-slot rule's final word at a partial payload is not reserved-refused", () => {
+		// A naive all-args check would refuse "on" here; the judge validates it
+		// as the trailing slot's word, so the line runs.
+		const r = asRun(route(tailish, "set on"));
+		expect(r.args).toEqual(["on"]);
+	});
+
+	test("a trailing-slot rule's earlier word is refused once the slot word lands", () => {
+		const r = asError(route(tailish, "set off on"));
+		expect(r.reason).toBe("reserved");
+	});
+});
+
+describe("argumentCompletions: candidates the value cannot express", () => {
+	test("a trailing backslash drops from a quoted emission and survives unquoted", async () => {
+		// A quoted token cannot end in a backslash (the trailing backslash escapes
+		// the closing quote; the grammar has no other escape), so candidates the
+		// value would quote drop and unquoted ones survive.
+		const complete = argumentCompletions(tailish, {
+			set: () => ["a b\\", "dir\\", "plain"],
+		});
+		await expectRow(complete, "set ", [
+			"set dir\\ ",
+			"set plain ",
+			"set --help ",
+		]);
+		await expectRow(complete, 'set "', ['set "plain" ', 'set "--help" ']);
+	});
+});
+
+describe("argumentCompletions: reserved words", () => {
+	test("a reserved supplier word is not offered at a fallback slot; a legal name is", async () => {
+		// "all" and "on" are the tree's own words — the router refuses them in
+		// the <name> slot, so the supplier's copies drop; the spec's own "all"
+		// still heads the list.
+		const complete = argumentCompletions(kbish, {
+			toggle: () => ["all", "on", "mine"],
+		});
+		await expectRow(complete, "", ["all ", "mine ", "--help "]);
+	});
+
+	test("a reserved supplier word is not offered at a positional slot", async () => {
+		const complete = argumentCompletions(web, {
+			"profile/create": () => ["import", "mine"],
+		});
+		await expectRow(complete, "profile create ", [
+			"profile create mine ",
+			"profile create --help ",
+		]);
+	});
+
+	test("a prefixed subject slot keeps offering reserved words", async () => {
+		// "list" is tree-reserved, but the glyph claims the rule — the judge's
+		// subject exemption — so "+list" stays addressable.
+		const complete = argumentCompletions(tboxish, {
+			toolset: () => ["list", "legal"],
+		});
+		await expectRow(complete, "+", ["+list ", "+legal "]);
+	});
+
+	test("a trailing then slot's supplier word is offered — the slot position the judge exempts", async () => {
+		// "on" is tree-reserved, but committing it fills the trailing `then`
+		// slot — exactly what the router accepts ("set on" runs), so the popup
+		// offers it rather than under-offering a legal line. The completer offers
+		// through the judge's own test (`acceptsWord`), so the two cannot drift.
+		const complete = argumentCompletions(tailish, {
+			set: () => ["junk", "on"],
+		});
+		await expectRow(complete, "set ", ["set junk ", "set on ", "set --help "]);
 	});
 });
 
@@ -910,26 +1352,6 @@ function badSpec(rules: Rule[], pattern: RegExp): void {
 	expect(() => defineCommand({ name: "bad", usage: "x", rules })).toThrow(
 		pattern,
 	);
-}
-
-/** Narrowing helpers: assert the route's kind and return it narrowed, so a
- * test body reads the arm's fields without a guard line per assertion. The
- * kind assertion is the failure; the throw carries the whole route. The cast
- * carries only the narrowing TS cannot express on a generic union — the
- * guard has already thrown on every other arm. */
-function asRun<R extends Route<string>>(r: R): Extract<R, { kind: "run" }> {
-	if (r.kind !== "run") throw new Error(JSON.stringify(r));
-	return r as Extract<R, { kind: "run" }>;
-}
-
-function asError<R extends Route<string>>(r: R): Extract<R, { kind: "error" }> {
-	if (r.kind !== "error") throw new Error(JSON.stringify(r));
-	return r as Extract<R, { kind: "error" }>;
-}
-
-function asHelp<R extends Route<string>>(r: R): Extract<R, { kind: "help" }> {
-	if (r.kind !== "help") throw new Error(JSON.stringify(r));
-	return r as Extract<R, { kind: "help" }>;
 }
 
 describe("defineCommand spec validation", () => {
@@ -1300,7 +1722,7 @@ describe("defineCommand spec validation", () => {
 		badSpec([rule], /maxPositonal.*its words rule never reads/);
 	});
 
-	test("a then slot without args or with an empty enum throws, and subject without then throws", () => {
+	test('a then slot without args, an empty enum, or a "--"-prefixed value throws, and subject without then throws', () => {
 		badSpec(
 			[
 				{
@@ -1325,6 +1747,18 @@ describe("defineCommand spec validation", () => {
 			/empty enum/,
 		);
 		badSpec(
+			[
+				{
+					id: "mode",
+					match: { kind: "words", word: "mode" },
+					args: "<mode>",
+					maxPositional: 1,
+					then: { enum: ["--on"] },
+				},
+			],
+			/no payload word can equal/,
+		);
+		badSpec(
 			[{ id: "s", match: { kind: "words", word: "s" }, subject: true }],
 			/subject without a then slot/,
 		);
@@ -1343,6 +1777,177 @@ describe("defineCommand spec validation", () => {
 				},
 			],
 			/"fam\/leaf" declares subject/,
+		);
+	});
+
+	test("a bare rule declaring freeform declares cleanly; sub carrying it, or a misspelled freeForm, throws the role's dead-key message", () => {
+		// The sole-word shape's rule: a bare rule plus the tail field.
+		expect(() =>
+			defineCommand({
+				name: "note",
+				usage: "take a note",
+				rules: [
+					{
+						id: "add",
+						match: { kind: "bare" },
+						freeform: { label: "<message>" },
+					},
+				],
+			}),
+		).not.toThrow();
+		// A sub-carrying rule never runs; its nested rules do.
+		badSpec(
+			[
+				{
+					id: "fam",
+					match: { kind: "words", word: "fam" },
+					freeform: { label: "<message>" },
+					sub: {
+						usage: "y",
+						rules: [{ id: "leaf", match: { kind: "fallback" } }],
+					},
+				},
+			],
+			/never does/,
+		);
+		// The typo cannot silently no-op. The const launders object freshness,
+		// so the literal passes the type's excess-property check and the
+		// runtime dead-key check is what throws.
+		const bareTypo = {
+			id: "home",
+			match: { kind: "bare" } as const,
+			freeForm: { label: "<message>" },
+		};
+		badSpec([bareTypo], /only on empty input/);
+	});
+
+	test("an empty freeform label throws (it would read as an undeclared field)", () => {
+		badSpec(
+			[
+				{
+					id: "add",
+					match: { kind: "words", word: "add" },
+					freeform: { label: "" },
+				},
+			],
+			/empty label/,
+		);
+	});
+
+	test("a fallback declaring freeform without args, or without payload room, throws (the rendered form would describe a line no input routes to)", () => {
+		badSpec(
+			[
+				{
+					id: "echo",
+					match: { kind: "fallback" },
+					freeform: { label: "<message>" },
+				},
+			],
+			/without args/,
+		);
+		// args alone is not enough: maxPositional defaults to 0, so every input
+		// the claim admits is over the bound and dies as an arity error.
+		badSpec(
+			[
+				{
+					id: "echo",
+					match: { kind: "fallback" },
+					args: "<group>",
+					freeform: { label: "<message>" },
+				},
+			],
+			/arity error/,
+		);
+	});
+
+	test("a word-prefix rule declaring freeform without a head word past its prefix throws (the rendered line would die as an empty subject)", () => {
+		// Without args the form falls back to the address: /cmd +x [-- <m>] —
+		// but typing that line slices the prefix off the only payload word.
+		badSpec(
+			[
+				{
+					id: "plus",
+					match: { kind: "word-prefix", prefix: "+x" },
+					maxPositional: 1,
+					freeform: { label: "<message>" },
+				},
+			],
+			/no head word past the prefix/,
+		);
+		// args that is the bare prefix renders the same dead line.
+		badSpec(
+			[
+				{
+					id: "plus",
+					match: { kind: "word-prefix", prefix: "+x" },
+					args: "+x",
+					maxPositional: 1,
+					freeform: { label: "<message>" },
+				},
+			],
+			/no head word past the prefix/,
+		);
+	});
+
+	test("an empty flag name throws (a bare -- would resolve as the flag and the amputation would silently strip it)", () => {
+		badSpec(
+			[
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					flags: { known: [""] },
+				},
+			],
+			/empty flag name/,
+		);
+		badSpec(
+			[
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					flags: { values: [""] },
+				},
+			],
+			/empty flag name/,
+		);
+	});
+
+	test("a bool flag named help throws (a bare --help is a help request before flags resolve)", () => {
+		badSpec(
+			[
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					flags: { known: ["help"] },
+				},
+			],
+			/unreachable/,
+		);
+		// A value flag named help is reachable: --help=x is not the help token.
+		expect(() =>
+			defineCommand({
+				name: "ok",
+				usage: "x",
+				rules: [
+					{
+						id: "go",
+						match: { kind: "words", word: "go" },
+						flags: { values: ["help"] },
+					},
+				],
+			}),
+		).not.toThrow();
+		// Declared in both lists, the bool entry is still unreachable: the bare
+		// token is a help request either way.
+		badSpec(
+			[
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					flags: { known: ["help"], values: ["help"] },
+				},
+			],
+			/unreachable/,
 		);
 	});
 });
@@ -1390,7 +1995,7 @@ describe("path-typed dispatch", () => {
 		const handler = handlers[r.path];
 		await handler(
 			{ notify: () => undefined },
-			{ path: r.path, args: r.args, flags: r.flags },
+			{ path: r.path, args: r.args, flags: r.flags, text: r.text },
 		);
 	});
 
@@ -1536,13 +2141,74 @@ describe("argumentCompletions: kbish with a supplier", () => {
 	});
 });
 
-// The liveness sweep over the spec carrying the hardest constructs:
-// word-prefix subjects, subject-ordered then slots both optional and
-// required, and a required-then words rule. The property itself is
-// spec-independent — fixtures.test.ts runs it over the /api grammar with and
-// without suppliers — and the spot-checks keep it from passing vacuously:
-// the glyph path, the enum slot behind a subject, and the under-arity states
-// the walker must keep offering candidates at.
+// The freeform tail is silent to the completer: the walker applies the
+// router's split — one rule, two readers — so past a committed `--` nothing
+// is offered (pi collapses null and [] to the same silence), while an
+// uncommitted `--` under the cursor is still a flag token being typed and
+// keeps its flag offers.
+describe("argumentCompletions: the freeform silent region", () => {
+	const complete = argumentCompletions(notish);
+	const bareComplete = argumentCompletions(notebare);
+
+	test("past a committed separator nothing is offered, for both claimant shapes", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["add -- ", null],
+			["add -- x ", null],
+			// A `--help` inside a committed tail is tail data, not a help
+			// request: the region is silent all the same.
+			["add -- --help ", null],
+			// The boundary is positional and global: even a head that matches
+			// nothing goes silent past the separator.
+			["note -- ", null],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+		const bareRows: Array<[string, string[] | null]> = [
+			["note -- ", null],
+			["note -- body ", null],
+		];
+		for (const [prefix, expected] of bareRows) {
+			await expectRow(bareComplete, prefix, expected);
+		}
+	});
+
+	test("a quoted -- starts the region exactly as the router's separator does", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			// Closed-quote cursor: the token is committed, and the router
+			// already reads it as the separator, so the region has begun.
+			['add "--"', null],
+			['add "--" ', null],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+
+	test("an uncommitted -- under the cursor keeps its flag offers", async () => {
+		await expectRow(complete, "add --", ["add --loud ", "add --help "]);
+		// The bare claimant's contested position.
+		await expectRow(bareComplete, "", ["--help "]);
+	});
+
+	test("the head before the separator walks unchanged", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["", ["add ", "--help "]],
+			["add ", ["add --loud ", "add --help "]],
+			["add --l", ["add --loud "]],
+			// A committed `--help` in the head still ends the walk.
+			["add --help ", null],
+		];
+		for (const [prefix, expected] of rows) {
+			await expectRow(complete, prefix, expected);
+		}
+	});
+});
+
+// The liveness property lives on `sweepLiveness`; this spot-checks it over
+// the spec carrying the hardest constructs — the glyph path, the enum slot
+// behind a subject, and the under-arity states the walker must keep offering
+// candidates at — so it cannot pass vacuously.
 describe("argumentCompletions: liveness property", () => {
 	test("tboxish: every offered whole-word line routes or awaits a word", async () => {
 		const reachable = await sweepLiveness(tboxish, {
@@ -1554,5 +2220,12 @@ describe("argumentCompletions: liveness property", () => {
 		expect(reachable.has("+paint on")).toBe(true);
 		expect(reachable.has("group g1 edit")).toBe(true);
 		expect(reachable.has("kb1 on")).toBe(true);
+	});
+
+	test("tailish: the exempt supplier offer of a reserved word stays live", async () => {
+		// "on" is offerable at the moving slot; the walk must not offer a
+		// continuation that demotes it to data.
+		const reachable = await sweepLiveness(tailish, { set: () => ["on"] });
+		expect(reachable.has("set on")).toBe(true);
 	});
 });

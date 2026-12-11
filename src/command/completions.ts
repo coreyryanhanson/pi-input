@@ -83,8 +83,8 @@ export type CompletionSupplier = (
  *
  * Filtering is the supplier's job; the helper only wraps candidates (quote,
  * glyph, trailing space) and drops a `--`-prefixed word and a reserved word
- * outside the exempt slots (`acceptsWord`) — the contract README's completion
- * section states in full. */
+ * outside the exempt slots (`acceptsWord`) — the contract that README's
+ * Command argument completions section states in full. */
 export type CompletionSuppliers<C extends Command> = Partial<
 	Record<CommandPaths<C>, CompletionSupplier>
 >;
@@ -363,8 +363,9 @@ function helpOnly(partial: string): CompletionCandidate[] {
 }
 
 /** Consults one supplier by leaf-rule path — the supplier contract (throw,
- * empty, filtering) is README's completion section — re-adding the word-prefix
- * glyph in front first (the rule's subject token), so a subject value like
+ * empty, filtering) is README's Command argument completions section —
+ * re-adding the word-prefix glyph in front first (the rule's subject token),
+ * so a subject value like
  * `--quartz` survives as the addressable `+--quartz`. `keep` is the caller's
  * offer test for the slot being completed (`acceptsWord`), keyed on the
  * slot — judging the finished candidate would miss the glyph and

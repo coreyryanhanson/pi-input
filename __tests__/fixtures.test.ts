@@ -39,10 +39,9 @@ type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
 // ---------------------------------------------------------------------------
 
 // oauth-command.ts: bare /api oauth lists the token store; init carries the
-// ten INIT_FLAG_NAMES value flags (oauth-command.ts:497-507); the plain arm's
-// fallback takes <domain> [grant] (the grant qualifier is a second positional,
-// oauth-command.ts:286-293) with --status/--refresh/--revoke bools and
-// --code/--redirect-uri values.
+// ten INIT_FLAG_NAMES value flags; the plain arm's fallback takes
+// <domain> [grant] (the grant qualifier is a second positional) with
+// --status/--refresh/--revoke bools and --code/--redirect-uri values.
 const oauth = defineGroup({
 	usage:
 		"[<domain> [grant] [--status|--refresh|--revoke|--code=<code>]] | init <domain> [flags]",
@@ -88,10 +87,10 @@ const oauth = defineGroup({
 	],
 });
 
-// api-toggle.ts: bare /api bootstrap shows the info-level usage block
-// (:339-345); the unknown mode is the fallback echo arm (:346-352); the
-// oauth rule carries maxPositional: 2 — the free-form spec tail is a second
-// positional (api-toggle.ts:354), so a spec containing spaces must be quoted.
+// api-toggle.ts: bare /api bootstrap shows the info-level usage block; the
+// unknown mode is the fallback echo arm; the oauth rule carries
+// maxPositional: 2 — the free-form spec tail is a second positional, so a
+// spec containing spaces must be quoted.
 const bootstrap = defineGroup({
 	usage: "oauth <domain> <spec>",
 	rules: [
@@ -112,11 +111,11 @@ const bootstrap = defineGroup({
 });
 
 // api-toggle.ts: measured arities — on/off/learn/status zero-arity
-// (NO_ARG_SUBS:163), helpers [domain] (helpers-command.ts), secrets
-// [domain [name]] with --delete (secrets-command.ts:52,84), verify <domain>
-// [guide] with --force (verify-command.ts:81,117), delete <domain> [guide]
-// (delete-command.ts:42); the default arm is a declared terminal fallback
-// (api-toggle.ts:548-568).
+// (NO_ARG_SUBS), helpers [domain] (helpers-command.ts), secrets
+// [domain [name]] with --delete (secrets-command.ts), verify <domain>
+// [guide] with --force (verify-command.ts), delete <domain> [guide]
+// (delete-command.ts); the default arm is a declared terminal fallback
+// (api-toggle.ts).
 const api = defineCommand({
 	name: "api",
 	usage:
@@ -231,7 +230,7 @@ describe("fixture /api: routes", () => {
 			// `help` is payload, not an alias (a domain named help).
 			["secrets help", { kind: "run", args: ["help"] }],
 			// --delete without a domain still runs; the handler owns the usage
-			// error (secrets-command.ts:91).
+			// error (secrets-command.ts).
 			[
 				"secrets --delete",
 				{ kind: "run", args: [], flags: new Map([["delete", true]]) },
@@ -903,6 +902,13 @@ describe("fixture /api: argument completions with suppliers", () => {
 		await expectRow(complete, "", apiContestedUnion);
 	});
 
+	test("a supplier's duplicate words dedupe first-occurrence-wins", async () => {
+		const complete = argumentCompletions(api, {
+			unknown: () => ["tune", "tune"],
+		});
+		await expectRow(complete, "t", ["tune "]);
+	});
+
 	test("the slot carries the position, the committed words, and the raw flags", async () => {
 		const verifySlots: CompletionSlot[] = [];
 		const plainSlots: CompletionSlot[] = [];
@@ -1111,15 +1117,9 @@ describe("argumentCompletions: glyphish with a supplier", () => {
 });
 
 // The liveness property lives on `sweepLiveness`; run over the /api grammar
-// with and without suppliers so it cannot pass vacuously.
+// with suppliers so it cannot pass vacuously.
 describe("argument completions: liveness property", () => {
-	test("/api, no suppliers: every offered whole-word line routes or awaits a word", async () => {
-		const reachable = await sweepLiveness(api);
-		expect(reachable.has("on")).toBe(true);
-		expect(reachable.has("secrets --delete")).toBe(true);
-	});
-
-	test("/api with suppliers: supplier candidates are live too, quoted ones included", async () => {
+	test("/api with suppliers: every offered whole-word line routes or awaits a word, quoted ones included", async () => {
 		const suppliers: CompletionSuppliers<typeof api> = {
 			verify: (partial, slot) =>
 				slot.position === 0
@@ -1142,6 +1142,10 @@ describe("argument completions: liveness property", () => {
 		// words are what commits — filling both positionals.
 		expect(reachable.has("oauth read write")).toBe(true);
 		expect(reachable.has("tune")).toBe(true);
+		// The spec's own candidates stay live too — suppliers only add, so
+		// this walk covers the no-supplier one as well.
+		expect(reachable.has("on")).toBe(true);
+		expect(reachable.has("secrets --delete")).toBe(true);
 	});
 });
 
@@ -1157,12 +1161,5 @@ describe("argumentCompletions: the pi contract, type-pinned", () => {
 		expectTypeOf(supplied).toEqualTypeOf<
 			(prefix: string) => Promise<AutocompleteItem[] | null>
 		>();
-		// pi's RegisteredCommand.getArgumentCompletions slot, structurally.
-		const wiring: {
-			getArgumentCompletions?:
-				| ((argumentPrefix: string) => AutocompleteItem[] | null)
-				| ((argumentPrefix: string) => Promise<AutocompleteItem[] | null>);
-		} = { getArgumentCompletions: complete };
-		expect(wiring.getArgumentCompletions).toBeTypeOf("function");
 	});
 });

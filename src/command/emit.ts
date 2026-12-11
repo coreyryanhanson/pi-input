@@ -96,7 +96,6 @@ function isQuoted(candidate: string): boolean {
 	return /\s/.test(candidate) || /^["']/.test(candidate);
 }
 
-/** The candidate in raw text: wrapped in double quotes when isQuoted holds. */
 function quoted(candidate: string): string {
 	if (!isQuoted(candidate)) return candidate;
 	return `"${escape(candidate, '"')}"`;

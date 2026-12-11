@@ -34,7 +34,7 @@ import { … } from "pi-input/command";
 | Subpath            | What it gives you                                                                                                    | Status              |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | `pi-input/command` | Declarative command spec → dispatch, help, usage, menus, error pointers; quote-aware tokenizer as an internal module | `0.1.0`             |
-| `pi-input/ui`      | Shared picker engine and presets                                                                                     | deferred to `0.2.0` |
+| `pi-input/ui`      | Shared picker engine and presets                                                                                     | planned for `0.2.0` |
 
 ---
 
@@ -416,11 +416,3 @@ const suppliers = {
   space after the helper's, doubling it — cosmetic, since routing collapses
   whitespace runs, and accepted: suppressing the helper's space would depend on
   an internal pi branch pi-input cannot test.
-
----
-
-## Design and migration plan
-
-The full design, the consumer migration plan (tbox, host, portal, gnubrain), and
-the admission rules for new subpaths live in
-[PLAN-pi-input-migration.md](PLAN-pi-input-migration.md).

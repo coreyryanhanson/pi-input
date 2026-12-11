@@ -1109,6 +1109,23 @@ describe("help renderers", () => {
 		expect(menuLines(note)).toEqual(["  /note --help — take a note"]);
 	});
 
+	test("a word-prefix rule without args renders the glyph address, and a summary puts it on the menu", () => {
+		const glyph = defineCommand({
+			name: "tool",
+			usage: "manage tools",
+			rules: [
+				{
+					id: "set",
+					match: { kind: "word-prefix", prefix: "+" },
+					maxPositional: 1,
+					summary: "set a tool",
+				},
+			],
+		});
+		expect(usageLine(glyph, "set")).toBe("Usage: /tool +");
+		expect(menuLines(glyph)).toEqual(["  /tool + --help — set a tool"]);
+	});
+
 	test("an error route's form renders the freeform suffix", () => {
 		const err = asError(route(fallbackish, "a b"));
 		expect(err.reason).toBe("arity");

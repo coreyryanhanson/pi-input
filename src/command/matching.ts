@@ -317,7 +317,7 @@ export type FlagResolution =
 	| { ok: false; reason: "empty-value"; name: string }
 	| { ok: false; reason: "unknown-flag"; token: string };
 
-export function resolveFlags(
+function resolveFlags(
 	rule: Rule,
 	flagTokens: readonly string[],
 ): FlagResolution {

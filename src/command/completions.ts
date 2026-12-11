@@ -14,16 +14,15 @@ import {
 	unescape,
 	type ScanTail,
 } from "./parse.ts";
+import { joinRoute, reservedLiterals } from "./derive.ts";
 import {
-	joinRoute,
 	positionalRoom,
-	reservedLiterals,
 	slotIndex,
 	type Command,
-	type CommandPaths,
 	type Rule,
 	type RuleFlags,
 } from "./spec.ts";
+import type { CommandPaths } from "./validate.ts";
 import {
 	acceptsFlags,
 	acceptsWord,
@@ -230,7 +229,7 @@ async function contestedCandidates(
 	// subject slot: the supplier sees the glyph-stripped partial (empty at
 	// the bare glyph) and its values re-add the glyph; a supplier-less rule
 	// completes nothing past it. A selector word starting with a sibling
-	// prefix is rejected at declaration (spec.ts), so no vocabulary can be
+	// prefix is rejected at declaration (validate.ts), so no vocabulary can be
 	// masked by this early return.
 	for (const rule of level.command.rules) {
 		if (selectsByPrefix(rule, partial)) {

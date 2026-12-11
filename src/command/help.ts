@@ -4,7 +4,7 @@
  * can diverge from what routing accepts.
  */
 
-import { addressOf, bareFormOf, formOf, joinAddr } from "./spec.ts";
+import { addressOf, bareFormOf, formOf, joinAddr } from "./derive.ts";
 import type { Command, Group, Rule, RuleFlags } from "./spec.ts";
 
 interface ResolvedPath {

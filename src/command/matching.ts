@@ -11,13 +11,15 @@
  * sentences live with the router's renderers.
  */
 
+import { addressOf, joinRoute } from "./derive.ts";
 import {
-	addressOf,
 	isSubjectShaped,
-	joinRoute,
 	positionalRoom,
+	type Command,
+	type Flags,
+	type Group,
+	type Rule,
 } from "./spec.ts";
-import type { Command, Flags, Group, Rule } from "./spec.ts";
 
 export interface Level {
 	/** The root command — renderers resolve display paths against it. */

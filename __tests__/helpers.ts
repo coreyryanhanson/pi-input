@@ -12,7 +12,7 @@ import {
 	type Route,
 } from "../src/command/index.ts";
 import { tokenize } from "../src/command/parse.ts";
-import { joinAddr } from "../src/command/spec.ts";
+import { joinAddr } from "../src/command/derive.ts";
 import { expect } from "vitest";
 
 /** The completed lines one callback call yields; null flattens to []. */

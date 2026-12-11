@@ -23,15 +23,10 @@ import {
 	joinAddr,
 	joinRoute,
 	reservedLiterals,
-} from "./spec.ts";
+} from "./derive.ts";
 import { helpText, pointerFor } from "./help.ts";
-import type {
-	Command,
-	CommandPaths,
-	ErrorReason,
-	Route,
-	Rule,
-} from "./spec.ts";
+import type { Command, ErrorReason, Route, Rule } from "./spec.ts";
+import type { CommandPaths } from "./validate.ts";
 
 /**
  * Route the string pi hands the command handler: scan, amputate the freeform
@@ -53,8 +48,8 @@ export function route<C extends Command>(
 
 	// The traversal runs on widened `Rule` values, so the path union is
 	// unprovable here; the cast holds because `routeLevel` only ever emits
-	// paths built by the same `joinRoute`/`SubPaths` rule ids the derivation
-	// in spec.ts computes. Keep the two in sync when `SubPaths` changes.
+	// paths built by the same `joinRoute`/`SubPaths` rule ids the path
+	// derivation computes. Keep the two in sync when `SubPaths` changes.
 	return routeLevel(rootLevel(command), words, {
 		flagTokens,
 		help,

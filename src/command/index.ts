@@ -17,29 +17,32 @@
  * Flags are carried through recursion and resolve exactly once, against the
  * rule that runs — the deepest match.
  *
- * The implementation lives in six internal modules, wired here:
- * `spec.ts` (types, validation, spec-derived text), `parse.ts` (the tokenizer,
- * scan, and the entry split), `matching.ts` (the claim and positional semantics
- * dispatch and completion share), `router.ts` (routing), `completions.ts` (the
- * argument completer and completion value assembly), and `help.ts` (renderers).
- * The public API is exactly the re-exports below.
+ * The implementation lives in eight internal modules, wired here:
+ * `spec.ts` (the contract types and pure helpers over a rule), `derive.ts`
+ * (spec-derived text: addresses, grammar forms, route paths, reserved
+ * literals), `validate.ts` (declaration-time validation and the path-union
+ * type derivation), `parse.ts` (the tokenizer, scan, and the entry split),
+ * `matching.ts` (the claim and positional semantics dispatch and completion
+ * share), `router.ts` (routing), `completions.ts` (the argument completer and
+ * completion value assembly), and `help.ts` (renderers). The public API is
+ * exactly the re-exports below.
  */
 
-export { defineCommand, defineGroup, reservedLiterals } from "./spec.ts";
+export { defineCommand, defineGroup } from "./validate.ts";
+export { reservedLiterals } from "./derive.ts";
 export type {
 	Command,
-	CommandPaths,
 	ErrorReason,
 	Flags,
 	Group,
 	Handler,
-	Handlers,
 	Match,
 	Route,
 	Rule,
 	RuleFlags,
 	RuleThen,
 } from "./spec.ts";
+export type { CommandPaths, Handlers } from "./validate.ts";
 export { route } from "./router.ts";
 export { argumentCompletions } from "./completions.ts";
 export type {

@@ -212,11 +212,9 @@ function runRule(
 		return enumErr(judged.slot);
 	}
 	if (judged.kind === "pending") {
-		// A pending state is an error once the line stops here: the missing
-		// slot is an arity complaint, a wrong trailing word an enum one.
-		return judged.reason === "arity"
-			? errRoute("arity", expectedFormMessage(site), site)
-			: enumErr(judged.slot);
+		// A pending state is an error once the line stops here: the required
+		// prefix is unfilled, and the sentence is the form expectation.
+		return errRoute("missing", expectedFormMessage(site), site);
 	}
 
 	// The separator's decisions ride the success return: on the freeform

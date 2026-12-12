@@ -34,7 +34,7 @@ export type {
 	Route,
 	Rule,
 	RuleFlags,
-	RuleThen,
+	Slot,
 } from "./spec.ts";
 export type { CommandPaths, Handlers } from "./validate.ts";
 export { route } from "./router.ts";

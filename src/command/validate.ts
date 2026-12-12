@@ -10,8 +10,6 @@
 
 import { joinRoute } from "./derive.ts";
 import {
-	isSubjectShaped,
-	positionalRoom,
 	selectorOf,
 	type Command,
 	type Group,
@@ -110,13 +108,10 @@ const RULE_KEYS = {
 	leaf: new Set<keyof Rule>([
 		"id",
 		"match",
-		"args",
+		"slots",
 		"summary",
 		"details",
 		"flags",
-		"maxPositional",
-		"subject",
-		"then",
 		"freeform",
 	]),
 } satisfies Record<RuleRole, ReadonlySet<keyof Rule>>;
@@ -195,57 +190,143 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 			}
 			bareId = rule.id;
 		}
-		const maxPositional = positionalRoom(rule);
-		if (maxPositional < 0 || !Number.isInteger(maxPositional)) {
-			fail(
-				`rule "${at(rule.id)}" declares maxPositional ${maxPositional} — positional room counts payload words, so a negative or fractional bound would turn matches into dead arity errors or truncate the payload`,
-			);
+		const slots = rule.slots ?? [];
+		// Word slots carry names: the name is user-visible (it renders as the
+		// grammar token), the completion slot's identity, and the supplier's
+		// slot key, so a bad one fails here rather than rendering garbage.
+		const names = new Set<string>();
+		for (const slot of slots) {
+			if (slot.kind !== "word") continue;
+			if (slot.name === "" || /[\s<>[\]|]/.test(slot.name)) {
+				fail(
+					`rule "${at(rule.id)}" declares the word slot name "${slot.name}" — a name is rendered as a grammar token ("<name>") and read as the slot's identity, so it must be non-empty and free of whitespace and <, >, [, ], |`,
+				);
+			}
+			if (slot.name.startsWith("--")) {
+				fail(
+					`rule "${at(rule.id)}" declares the word slot name "${slot.name}", which no payload word can fill — every "--"-prefixed token is classified as a flag before positional matching, so the slot could never bind; rename the slot`,
+				);
+			}
+			if (names.has(slot.name)) {
+				fail(
+					`rule "${at(rule.id)}" declares the word slot name "${slot.name}" twice — a repeated name renders "<a> <a>" and makes the completion slot's identity ambiguous; name each slot once`,
+				);
+			}
+			names.add(slot.name);
 		}
-		if (rule.match.kind === "word-prefix" && maxPositional < 1) {
-			fail(
-				`rule "${at(rule.id)}" is a word-prefix rule with maxPositional ${maxPositional} — the stripped word is the rule's first positional, so every match would be an arity error`,
-			);
+		// Required slots are a prefix: binding is positional, so a required
+		// slot behind an optional one could only be filled when the optional
+		// one before it is — and then the first word fills the optional slot
+		// instead.
+		let optionalSeen = false;
+		for (const slot of slots) {
+			if (slot.optional === true) {
+				optionalSeen = true;
+				continue;
+			}
+			if (optionalSeen) {
+				fail(
+					`rule "${at(rule.id)}" declares a required slot behind an optional one — slots bind positionally, so the required slot could only fill when the optional one before it is filled, and then the first word fills the optional slot instead; make it optional too`,
+				);
+			}
 		}
-		if (
-			rule.match.kind === "word-prefix" &&
-			rule.args !== undefined &&
-			!rule.args.startsWith(rule.match.prefix)
-		) {
-			fail(
-				`rule "${at(rule.id)}" declares args "${rule.args}" on a word-prefix rule — the args grammar replaces the bare prefix of the address, so it must begin with the prefix "${rule.match.prefix}" or the rendered usage line would be text no input routes to`,
-			);
-		}
-		if (rule.then) {
-			// A word-prefix rule is subject-shaped without the flag: the stripped
-			// glyph word is the subject, so the slot needs a word of its own.
-			const subjectRule = isSubjectShaped(rule);
-			const required = subjectRule ? 2 : 1;
-			if (maxPositional < required) {
-				fail(
-					`rule "${at(rule.id)}" declares a then slot with maxPositional ${maxPositional} — the enum word ${subjectRule ? "follows the subject" : "is the last positional"}, so maxPositional must be at least ${required}`,
-				);
-			}
-			if (subjectRule && maxPositional > required) {
-				fail(
-					`rule "${at(rule.id)}" declares a then slot with maxPositional ${maxPositional} — the enum word follows the subject, and words past the slot would be silently unvalidated; use a trailing-slot rule (no subject) if the extra words are free`,
-				);
-			}
-			if (rule.args === undefined) {
-				fail(
-					`rule "${at(rule.id)}" declares a then slot without args — the usage line would render no grammar for the slot`,
-				);
-			}
-			if (rule.then.enum.length === 0) {
-				fail(
-					`rule "${at(rule.id)}" declares a then slot with an empty enum — no payload word could ever fill it`,
-				);
-			}
-			for (const value of rule.then.enum) {
-				if (value.startsWith("--")) {
+		// A nested optional (`requires`) renders inside the preceding optional's
+		// brackets, one level deeper than the slot before it: the chain must be
+		// coherent, or the fold would misstate which slots the preceding one
+		// gates. Binding is positional, so a slot fills only after every earlier
+		// slot — `requires` states render depth, never binding.
+		let prevNestable = false;
+		let prevDepth = 0;
+		let prevNested = false;
+		for (const slot of slots) {
+			const requires = slot.kind === "word" ? slot.requires : undefined;
+			if (requires !== undefined) {
+				if (slot.optional !== true) {
 					fail(
-						`rule "${at(rule.id)}" declares the then value "${value}", which no payload word can equal — every "--"-prefixed token is classified as a flag before positional matching, so the value is unreachable`,
+						`rule "${at(rule.id)}" declares requires on a required slot — a required slot binds whenever its predecessors bind, so there is nothing to nest; drop requires or make the slot optional`,
 					);
 				}
+				if (!prevNestable) {
+					fail(
+						`rule "${at(rule.id)}" declares requires on a slot whose predecessor is not an optional — a nested optional renders inside the preceding optional's brackets, so the slot before it must be an optional one`,
+					);
+				}
+				if (requires !== prevDepth + 1) {
+					fail(
+						`rule "${at(rule.id)}" declares requires: ${requires} after a slot nested ${prevDepth === 0 ? "not at all" : `at depth ${prevDepth}`} — nested optionals render one bracket level deeper than the slot before them, so the chain must increase by one; nest at ${prevDepth + 1}`,
+					);
+				}
+			} else if (prevNested && slot.kind === "word") {
+				fail(
+					`rule "${at(rule.id)}" declares the word slot "${slot.name}" after a nested optional without requires — the nested chain must run to the end of the slot list: a word slot after a nested one can only fill when the nested slot before it fills, so it renders inside the chain; declare requires: ${prevDepth + 1} on it`,
+				);
+			}
+			prevNestable = slot.optional === true;
+			prevNested = requires !== undefined;
+			prevDepth = requires ?? 0;
+		}
+		// The closed verb slot: one per rule, last, and its options typeable.
+		let choiceIndex: number | undefined;
+		for (const [index, slot] of slots.entries()) {
+			if (slot.kind !== "choice") continue;
+			if (choiceIndex !== undefined) {
+				fail(
+					`rule "${at(rule.id)}" declares a second choice slot — a rule binds at most one closed verb set, so the second's words would have nowhere to sit`,
+				);
+			}
+			choiceIndex = index;
+			if (slot.options.length === 0) {
+				fail(
+					`rule "${at(rule.id)}" declares a choice slot with an empty option list — no payload word could ever fill it`,
+				);
+			}
+			for (const value of slot.options) {
+				if (value === "") {
+					fail(
+						`rule "${at(rule.id)}" declares an empty choice option — no payload word can equal it, and it renders as a blank in the grammar`,
+					);
+				}
+				if (value.startsWith("--")) {
+					fail(
+						`rule "${at(rule.id)}" declares the choice option "${value}", which no payload word can equal — every "--"-prefixed token is classified as a flag before positional matching, so the option is unreachable`,
+					);
+				}
+				if (/[\s<>[\]|]/.test(value)) {
+					fail(
+						`rule "${at(rule.id)}" declares the choice option "${value}" — an option is rendered inside the grammar token ("<a | b>") and matched as one whole payload word, so it must be free of whitespace and <, >, [, ], |`,
+					);
+				}
+			}
+		}
+		if (choiceIndex !== undefined && choiceIndex !== slots.length - 1) {
+			fail(
+				`rule "${at(rule.id)}" declares a choice slot that is not last — a positional slot cannot be skipped, so an optional choice anywhere but last would leave a following word indistinguishable from the verb; put the choice last`,
+			);
+		}
+		if (rule.match.kind === "fallback" && slots[0]?.kind === "choice") {
+			fail(
+				`rule "${at(rule.id)}" is a fallback whose first slot is a choice — the level's first token is claim territory (a sibling prefix or selector takes it first) and the completer offers that position through the supplier map alone, which a choice slot never fills, so the options would be invisible in the popup at best; declare the verbs as words rules instead`,
+			);
+		}
+		if (rule.match.kind === "word-prefix") {
+			// The glyph demands a first word: its absence is already the
+			// empty-subject refusal, and slot 0's value is the glyph token's
+			// stripped word — the completer offers slot 0 only through the
+			// supplier map while the subject is typed, which a choice never
+			// fills, so a choice there would never be offered.
+			const head = slots[0];
+			if (head === undefined) {
+				fail(
+					`rule "${at(rule.id)}" is a word-prefix rule with no slots — the glyph demands a first word, whose name also renders the head of the usage line; declare the stripped word as slot 0`,
+				);
+			} else if (head.kind !== "word") {
+				fail(
+					`rule "${at(rule.id)}" is a word-prefix rule whose first slot is a choice — slot 0's value is the glyph token's stripped word, and the completer offers slot 0 only through the supplier map while the subject is typed, which a choice slot never fills, so the options would never be offered; declare a word slot first`,
+				);
+			} else if (head.optional === true) {
+				fail(
+					`rule "${at(rule.id)}" is a word-prefix rule with an optional first slot — the glyph demands the word, and its absence is already the empty-subject refusal; declare slot 0 required`,
+				);
 			}
 		}
 		// Runtime keys include typo'd fields that are not `keyof Rule`; the
@@ -296,30 +377,12 @@ function assertSpec(group: Group, rootName: string, path = ""): void {
 			if (rule.match.kind === "fallback") {
 				// A fallback never claims empty input (the claim arm requires a
 				// word), so the rendered form must carry the head word it demands.
-				if (rule.args === undefined) {
+				if (slots.length < 1) {
 					fail(
-						`rule "${at(rule.id)}" declares freeform without args — a fallback never claims empty input, so the rendered form would describe a line no input routes to; declare args with the head word's grammar`,
-					);
-				} else if (maxPositional < 1) {
-					fail(
-						`rule "${at(rule.id)}" declares freeform with maxPositional ${maxPositional} — a fallback claim requires a head word and maxPositional defaults to 0, so every input the claim admits would die as an arity error on arrival; declare maxPositional >= 1`,
+						`rule "${at(rule.id)}" declares freeform without slots — a fallback never claims empty input, so the rendered form would describe a line no input routes to; declare at least one slot`,
 					);
 				}
 			}
-			if (
-				rule.match.kind === "word-prefix" &&
-				(rule.args === undefined ||
-					rule.args.slice(rule.match.prefix.length).trim() === "")
-			) {
-				fail(
-					`rule "${at(rule.id)}" declares freeform on a word-prefix rule whose args carry no head word past the prefix "${rule.match.prefix}" — the judgment slices the prefix off the only payload word, so the rendered usage line would describe a line that dies as an empty subject; declare args beginning with the prefix and carrying the head word`,
-				);
-			}
-		}
-		if (rule.subject === true && rule.then === undefined) {
-			fail(
-				`rule "${at(rule.id)}" declares subject without a then slot — subject only orders the then slot after the first payload word, so it would be ignored`,
-			);
 		}
 		if (rule.sub) assertSpec(rule.sub, rootName, at(rule.id));
 	}

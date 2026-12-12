@@ -10,11 +10,12 @@ import { scan, unescape, type ScanTail } from "./parse.ts";
 import { splitHead } from "./line.ts";
 import { joinRoute, reservedLiterals } from "./derive.ts";
 import {
+	choiceSlot,
 	positionalRoom,
-	slotIndex,
 	type Command,
 	type Rule,
 	type RuleFlags,
+	type Slot,
 } from "./spec.ts";
 import type { CommandPaths } from "./validate.ts";
 import {
@@ -46,6 +47,12 @@ import { emitCandidates, type CompletionCandidate } from "./emit.ts";
  * `--grant=x`) — not resolved against a leaf, because at a contested position
  * the leaf that would give them semantics is not yet known.
  *
+ * `name`, when present, is the declared word slot's name (`"toolset"`,
+ * `"guide"`, …) — the identity a supplier keys a later slot's candidates on.
+ * Only word slots carry names, and the contested fallback call carries
+ * none: there the position is still contested between the selectors and
+ * the fallback, so no slot identity is settled yet.
+ *
  * At a contested position — a level's first word, where branch selectors and
  * a fallback's supplier stand side by side — the fallback's supplier is
  * consulted with `position: 0` and empty `words`; once words are committed
@@ -58,6 +65,8 @@ export type CompletionSlot = {
 	position: number;
 	words: readonly string[];
 	flags: readonly string[];
+	/** The declared word slot's name, when the filled position reads one. */
+	name?: string;
 };
 
 /** One supplier's signature: the partial text under the cursor and the slot
@@ -224,7 +233,7 @@ async function contestedCandidates(
 				suppliers,
 				joinRoute(level.path, rule.id),
 				partial.slice(rule.match.prefix.length),
-				{ position: 0, words: [], flags: flagTokens },
+				supplierSlot(0, [], flagTokens, rule.slots?.[0]),
 				(word) => acceptsWord(rule, [], word, reserved),
 				rule.match.prefix,
 			);
@@ -274,12 +283,12 @@ async function contestedCandidates(
 	return candidates;
 }
 
-/** Candidates at a rule the committed words own: the `then` enum at the
- * closed verb slot, the rule's declared flags at any position, and
+/** Candidates at a rule the committed words own: the choice slot's options
+ * at the closed verb slot, the rule's declared flags at any position, and
  * `--help`. The run-a-rule verdict comes from `verdict` — the same judgment
- * the router applies, in the same order: a dead state offers `--help`
- * alone, a pending one stays live — the missing or replacement word can
- * still be typed. */
+ * the router applies, in the same order: a dead state offers `--help` alone
+ * (a pending state with rejected flags is dead — no continuation removes a
+ * committed token), a live pending one stays typeable. */
 async function leafCandidates(
 	level: Level,
 	rule: Rule,
@@ -291,25 +300,16 @@ async function leafCandidates(
 ): Promise<CompletionCandidate[]> {
 	const verdicted = verdict(rule, payload, flagTokens, reserved);
 	if (verdicted.kind === "dead") return helpOnly(partial);
-	// A pending state is live only while its committed flags resolve: the
-	// missing slot is still typeable, but no continuation removes a committed
-	// token, so a rejected flag dooms the line. The router renders the pending
-	// error before flags — a rendering order, not a liveness one.
-	if (verdicted.kind === "pending" && !acceptsFlags(rule, flagTokens)) {
-		return helpOnly(partial);
-	}
 
 	const candidates: CompletionCandidate[] = [];
-	const maxPositional = positionalRoom(rule);
+	const room = positionalRoom(rule);
 	const position = payload.length;
-	const slot = slotIndex(rule);
-	if (position < maxPositional) {
-		if (rule.then !== undefined && position === slot) {
-			// The closed verb slot: the enum words not already committed, none
-			// of them demoting a committed reserved word to data.
-			for (const word of rule.then.enum) {
+	const choice = choiceSlot(rule);
+	if (position < room) {
+		if (choice !== undefined && position === choice.index) {
+			// The closed verb slot: every option word the offer test accepts.
+			for (const word of choice.slot.options) {
 				if (
-					!verdicted.args.includes(word) &&
 					word.startsWith(partial) &&
 					acceptsWord(rule, payload, word, reserved)
 				) {
@@ -324,11 +324,12 @@ async function leafCandidates(
 					suppliers,
 					joinRoute(level.path, rule.id),
 					partial,
-					{
-						position: verdicted.args.length,
-						words: verdicted.args,
-						flags: flagTokens,
-					},
+					supplierSlot(
+						verdicted.args.length,
+						verdicted.args,
+						flagTokens,
+						rule.slots?.[position],
+					),
 					(word) => acceptsWord(rule, payload, word, reserved),
 				)),
 			);
@@ -354,6 +355,21 @@ function ruleFlagCandidates(
 		candidates.push({ word: `--${name}=`, openEnded: true });
 	}
 	return candidates;
+}
+
+/** A supplier's slot literal; `name` is omitted when the filled position
+ * reads no word slot — only word slots carry names, and under
+ * `exactOptionalPropertyTypes` it must never be passed as `undefined`. */
+function supplierSlot(
+	position: number,
+	words: readonly string[],
+	flags: readonly string[],
+	slot: Slot | undefined,
+): CompletionSlot {
+	const name = slot?.kind === "word" ? slot.name : undefined;
+	return name === undefined
+		? { position, words, flags }
+		: { position, words, flags, name };
 }
 
 /** A dead prefix completes nothing; `--help` alone stays live there — it is

@@ -1,4 +1,3 @@
-// oxlint-disable no-thenable -- `then` is the spec's closed-verb-slot field, not a promise
 import {
 	argumentCompletions,
 	type Command,
@@ -15,14 +14,13 @@ import {
 	type Rule,
 	usageLine,
 } from "../src/command/index.ts";
-import { acceptsWord } from "../src/command/matching.ts";
 import { describe, expect, test } from "vitest";
 import { asError, asHelp, asRun, expectRow, sweepLiveness } from "./helpers.ts";
 
 // Main engine fixture: /web with two verb families.
 const cookies = defineGroup({
 	usage:
-		"list | clear [--confirm] | import [file] | export [file] | remove <name> [--confirm] | forget <domain> [--confirm]",
+		"list | clear [--confirm] | import [<file>] | export [<file>] | remove <name> [--confirm] | forget <domain> [--confirm]",
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
 		{
@@ -39,30 +37,26 @@ const cookies = defineGroup({
 		{
 			id: "import",
 			match: { kind: "words", word: "import" },
-			args: "[file]",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "file", optional: true }],
 			summary: "import cookies",
 		},
 		{
 			id: "export",
 			match: { kind: "words", word: "export" },
-			args: "[file]",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "file", optional: true }],
 			summary: "export cookies",
 		},
 		{
 			id: "remove",
 			match: { kind: "words", word: "remove" },
-			args: "<name>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "name" }],
 			flags: { known: ["confirm"] },
 			summary: "remove one cookie",
 		},
 		{
 			id: "forget",
 			match: { kind: "words", word: "forget" },
-			args: "<domain>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "domain" }],
 			flags: { known: ["confirm"] },
 			summary: "forget a domain",
 		},
@@ -82,8 +76,7 @@ const profile = defineGroup({
 		{
 			id: "create",
 			match: { kind: "words", word: "create" },
-			args: "<name>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "name" }],
 			summary: "create a profile",
 		},
 		{
@@ -99,8 +92,7 @@ const profile = defineGroup({
 		{
 			id: "clear",
 			match: { kind: "words", word: "clear" },
-			args: "<name>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "name" }],
 			summary: "clear a profile",
 		},
 		{
@@ -112,8 +104,7 @@ const profile = defineGroup({
 		{
 			id: "delete",
 			match: { kind: "words", word: "delete" },
-			args: "<name>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "name" }],
 			summary: "delete a profile",
 		},
 		{
@@ -125,8 +116,7 @@ const profile = defineGroup({
 		{
 			id: "switch",
 			match: { kind: "fallback" },
-			args: "<name>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "name" }],
 			summary: "switch to a profile",
 		},
 	],
@@ -135,7 +125,7 @@ const profile = defineGroup({
 const web = defineCommand({
 	name: "web",
 	usage:
-		"on | off | learn | profile | cookies | install [chromium|firefox] | status",
+		"on | off | learn | profile | cookies | install [chromium | firefox] | status",
 	notes: ["Focus mode: /web on|off are refused while focus holds the line."],
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
@@ -158,9 +148,9 @@ const web = defineCommand({
 		{
 			id: "install",
 			match: { kind: "words", word: "install" },
-			args: "[chromium|firefox]",
-			maxPositional: 1,
-			then: { enum: ["chromium", "firefox"], optional: true },
+			slots: [
+				{ kind: "choice", options: ["chromium", "firefox"], optional: true },
+			],
 			summary: "install a browser",
 		},
 		{
@@ -175,7 +165,11 @@ const web = defineCommand({
 			sub: cookies,
 			summary: "manage stored cookies",
 		},
-		{ id: "unknown", match: { kind: "fallback" }, maxPositional: 1 },
+		{
+			id: "unknown",
+			match: { kind: "fallback" },
+			slots: [{ kind: "word", name: "verb" }],
+		},
 	],
 });
 
@@ -183,64 +177,61 @@ const web = defineCommand({
 const tboxish = defineCommand({
 	name: "tboxish",
 	usage:
-		"list [--flat] | +<toolset> [on|off] | group <name> [edit|remove] | <group> [on|off]",
+		"list | +<toolset> [on | off] | group <name> [edit | remove] | <group> [on | off]",
 	rules: [
 		{
 			id: "list",
 			match: { kind: "words", word: "list" },
-			args: "[--flat]",
 			flags: { known: ["flat", "active", "inactive"] },
 			summary: "list tools",
 		},
 		{
 			id: "toolset",
 			match: { kind: "word-prefix", prefix: "+" },
-			args: "+<toolset> [on|off]",
-			subject: true,
-			maxPositional: 2,
-			then: { enum: ["on", "off"], optional: true },
+			slots: [
+				{ kind: "word", name: "toolset" },
+				{ kind: "choice", options: ["on", "off"], optional: true },
+			],
 		},
 		{
 			id: "group",
 			match: { kind: "words", word: "group" },
-			args: "<name> [edit|remove]",
-			subject: true,
-			maxPositional: 2,
-			then: { enum: ["edit", "remove"], optional: true },
+			slots: [
+				{ kind: "word", name: "name" },
+				{ kind: "choice", options: ["edit", "remove"], optional: true },
+			],
 		},
 		{
 			id: "toggle",
 			match: { kind: "fallback" },
-			args: "<group> [on|off]",
-			subject: true,
-			maxPositional: 2,
-			then: { enum: ["on", "off"], optional: true },
+			slots: [
+				{ kind: "word", name: "group" },
+				{ kind: "choice", options: ["on", "off"], optional: true },
+			],
 		},
 	],
 });
 
 // A kb-shaped spec: a literal words rule that must shadow a like-named
-// fallback subject, and a required `then` slot.
+// fallback subject, and a required choice slot behind a required word.
 const kbish = defineCommand({
 	name: "kbish",
-	usage: "all on|off | <name> on|off",
+	usage: "all <on | off> | <name> <on | off>",
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "all",
 			match: { kind: "words", word: "all" },
-			args: "on|off",
-			maxPositional: 1,
-			then: { enum: ["on", "off"] },
+			slots: [{ kind: "choice", options: ["on", "off"] }],
 			summary: "toggle all KBs",
 		},
 		{
 			id: "toggle",
 			match: { kind: "fallback" },
-			args: "<name> on|off",
-			subject: true,
-			maxPositional: 2,
-			then: { enum: ["on", "off"] },
+			slots: [
+				{ kind: "word", name: "name" },
+				{ kind: "choice", options: ["on", "off"] },
+			],
 		},
 	],
 });
@@ -263,13 +254,15 @@ const bareless = defineCommand({
 // A value-flag rule for the `=` grammar and the no-quoting-inside-a-value trio.
 const valish = defineCommand({
 	name: "valish",
-	usage: "grab <a> [b] [--code=<code>]",
+	usage: "grab <a> [b]",
 	rules: [
 		{
 			id: "grab",
 			match: { kind: "words", word: "grab" },
-			args: "<a> [b]",
-			maxPositional: 2,
+			slots: [
+				{ kind: "word", name: "a" },
+				{ kind: "word", name: "b", optional: true },
+			],
 			flags: { known: ["confirm"], values: ["code"] },
 		},
 	],
@@ -295,13 +288,13 @@ describe("route: help tiers", () => {
 
 	test("--help with payload words renders the rule block and does not run", () => {
 		const r = asHelp(route(web, "cookies import x --help"));
-		expect(r.message).toBe("Usage: /web cookies import [file]");
+		expect(r.message).toBe("Usage: /web cookies import [<file>]");
 		// --help wins over arity too: the help check precedes the arity check.
 		const over = route(web, "cookies import a b --help");
 		expect(over).toMatchObject({
 			kind: "help",
 			path: "cookies/import",
-			message: "Usage: /web cookies import [file]",
+			message: "Usage: /web cookies import [<file>]",
 		});
 	});
 
@@ -318,7 +311,7 @@ describe("route: help tiers", () => {
 	test("--help on a matched fallback renders the fallback's rule block", () => {
 		// tbox pins `mygroup --help` → `Usage: /tbox <group> on`.
 		const r = asHelp(route(kbish, "mykb --help"));
-		expect(r.message).toBe("Usage: /kbish <name> on|off");
+		expect(r.message).toBe("Usage: /kbish <name> <on | off>");
 	});
 
 	test("a bare help word is payload, not help", () => {
@@ -402,7 +395,7 @@ describe("route: match kinds and ordering", () => {
 	});
 
 	test("fallback ordering: words rules win over the terminal fallback", () => {
-		const r = asRun(route(web, "profile clear"));
+		const r = asRun(route(web, "profile clear x"));
 		expect(r.path).toBe("profile/clear");
 	});
 
@@ -471,7 +464,7 @@ describe("route: word-prefix rules", () => {
 		expect(r.args).toEqual(["paint", "on"]);
 	});
 
-	test("words beyond maxPositional are an arity error", () => {
+	test("words beyond the slot room are an arity error", () => {
 		const r = asError(route(tboxish, "+paint on extra"));
 		expect(r.reason).toBe("arity");
 	});
@@ -480,94 +473,108 @@ describe("route: word-prefix rules", () => {
 		const r = asError(route(tboxish, "+"));
 		expect(r.reason).toBe("empty-subject");
 		expect(r.message).toBe(
-			"Expected /tboxish +<toolset> [on|off]. See: /tboxish + --help.",
+			"Expected /tboxish +<toolset> [on | off]. See: /tboxish + --help.",
 		);
 	});
 
-	// A word-prefix rule is subject-shaped without declaring subject: true.
+	// A word-prefix rule whose choice slot follows the stripped subject.
 	const glyphThen = defineCommand({
 		name: "glyphthen",
-		usage: "+<kb> [on|off]",
+		usage: "+<kb> [on | off]",
 		rules: [
 			{
 				id: "toggle",
 				match: { kind: "word-prefix", prefix: "+" },
-				args: "+<kb> [on|off]",
-				maxPositional: 2,
-				then: { enum: ["on", "off"], optional: true },
+				slots: [
+					{ kind: "word", name: "kb" },
+					{ kind: "choice", options: ["on", "off"], optional: true },
+				],
 			},
 		],
-	});
-
-	test("an optional then slot runs on the stripped subject alone", () => {
-		const r = asRun(route(glyphThen, "+paint"));
-		expect(r.args).toEqual(["paint"]);
 	});
 
 	test("a wrong slot word after the subject is a dead enum refusal", () => {
 		const r = asError(route(glyphThen, "+paint junk"));
 		expect(r.reason).toBe("enum");
-		expect(r.form).toBe("glyphthen +<kb> [on|off]");
+		expect(r.form).toBe("glyphthen +<kb> [on | off]");
 		expect(r.message).toBe(
-			'Expected /glyphthen +<kb> [on|off]; got "junk". See: /glyphthen + --help.',
+			'Expected /glyphthen +<kb> [on | off]; got "junk". See: /glyphthen + --help.',
 		);
 	});
 
-	test("a required then slot missing after the subject is an arity refusal", () => {
+	test("an unfilled required slot after the subject is the missing refusal", () => {
 		const required = defineCommand({
 			name: "glyphthen",
-			usage: "+<kb> on|off",
+			usage: "+<kb> <on | off>",
 			rules: [
 				{
 					id: "toggle",
 					match: { kind: "word-prefix", prefix: "+" },
-					args: "+<kb> on|off",
-					maxPositional: 2,
-					then: { enum: ["on", "off"], optional: false },
+					slots: [
+						{ kind: "word", name: "kb" },
+						{ kind: "choice", options: ["on", "off"] },
+					],
 				},
 			],
 		});
 		const r = asError(route(required, "+paint"));
-		expect(r.reason).toBe("arity");
+		expect(r.reason).toBe("missing");
 		expect(r.message).toBe(
-			"Expected /glyphthen +<kb> on|off. See: /glyphthen + --help.",
+			"Expected /glyphthen +<kb> <on | off>. See: /glyphthen + --help.",
 		);
 	});
 });
 
-describe("route: enum slots (then)", () => {
+describe("route: choice slots", () => {
 	test("an accepted slot word runs", () => {
 		const r = asRun(route(web, "install firefox"));
 		expect(r.args).toEqual(["firefox"]);
 	});
 
-	test("a refused slot word quotes the rule's args grammar", () => {
+	test("a refused slot word quotes the rule's derived grammar", () => {
 		const r = asError(route(web, "install junk"));
 		expect(r.reason).toBe("enum");
 		expect(r.message).toBe(
-			'Expected /web install [chromium|firefox]; got "junk". See: /web install --help.',
+			'Expected /web install [chromium | firefox]; got "junk". See: /web install --help.',
 		);
 	});
 
-	test("a required slot with zero payload is an under-arity refusal", () => {
+	test("a required slot with zero payload is the missing refusal", () => {
 		const r = asError(route(kbish, "all"));
-		expect(r.reason).toBe("arity");
+		expect(r.reason).toBe("missing");
 		expect(r.message).toBe(
-			"Expected /kbish all on|off. See: /kbish all --help.",
+			"Expected /kbish all <on | off>. See: /kbish all --help.",
 		);
 	});
 
-	test("a subject rule with optional then runs with args: [] on zero payload", () => {
-		const r = asRun(route(tboxish, "group"));
-		expect(r.args).toEqual([]);
+	// A rejected flag outranks the repairable missing state: no continuation
+	// removes a committed token, so the flag is diagnosed first. A flag that
+	// resolves against the claimed rule leaves the line pending.
+	test("an unknown flag on an incomplete line is the unknown-flag refusal", () => {
+		const r = asError(route(kbish, "all --bogus"));
+		expect(r.reason).toBe("unknown-flag");
+		expect(r.message).toBe("Unknown flag --bogus. See: /kbish all --help.");
+		const valid = asError(route(valish, "grab --confirm"));
+		expect(valid.reason).toBe("missing");
+		expect(valid.message).toBe(
+			"Expected /valish grab <a> [<b>]. See: /valish grab --help.",
+		);
 	});
 
-	test("a subject rule with optional then runs with the subject alone", () => {
+	test("a rule whose first slot is required refuses zero payload as missing", () => {
+		const r = asError(route(tboxish, "group"));
+		expect(r.reason).toBe("missing");
+		expect(r.message).toBe(
+			"Expected /tboxish group <name> [edit | remove]. See: /tboxish group --help.",
+		);
+	});
+
+	test("an optional choice slot runs with the word alone", () => {
 		const r = asRun(route(tboxish, "group g1"));
 		expect(r.args).toEqual(["g1"]);
 	});
 
-	test("a subject rule's enum word follows the subject", () => {
+	test("a choice slot's word follows the word slot", () => {
 		const accepted = asRun(route(tboxish, "group g1 edit"));
 		expect(accepted.args).toEqual(["g1", "edit"]);
 
@@ -575,54 +582,61 @@ describe("route: enum slots (then)", () => {
 		expect(refused.reason).toBe("enum");
 	});
 
-	test("a subject rule with a required then refuses the subject alone", () => {
+	test("a rule with a required choice behind a required word refuses the word alone", () => {
 		const r = asError(route(kbish, "mykb"));
-		expect(r.reason).toBe("arity");
+		expect(r.reason).toBe("missing");
+		expect(r.message).toBe(
+			"Expected /kbish <name> <on | off>. See: /kbish --help.",
+		);
 	});
 
-	test("a subject rule with a required then accepts subject + slot word", () => {
+	test("a required choice behind a required word accepts word + verb", () => {
 		const r = asRun(route(kbish, "mykb off"));
 		expect(r.args).toEqual(["mykb", "off"]);
 	});
 
-	test("over-arity wins over the enum slot", () => {
+	test("over-arity wins over the choice slot", () => {
 		const r = asError(route(kbish, "mykb on extra"));
 		expect(r.reason).toBe("arity");
 	});
 });
 
-// A trailing then slot with payload room: the slot word is the last payload
-// word wherever the line ends, so a wrong word before the room is full is
-// repairable — the router refuses the stopped line, the completer stays live.
+// A required choice behind a required word: the required prefix is two, so
+// a one-word line stops as missing while a continuation is possible, and a
+// reserved word in the word slot is refused — the static reading the slots
+// shape judges by.
 const tailish = defineCommand({
 	name: "tailish",
-	usage: "set <key> [on|off]",
+	usage: "set <key> <on | off>",
 	rules: [
 		{
 			id: "set",
 			match: { kind: "words", word: "set" },
-			args: "<key> [on|off]",
-			maxPositional: 2,
-			then: { enum: ["on", "off"] },
+			slots: [
+				{ kind: "word", name: "key" },
+				{ kind: "choice", options: ["on", "off"] },
+			],
 		},
 	],
 });
 
-describe("route: a trailing then slot moves as words commit", () => {
-	test("a wrong word with payload room left is refused as enum", () => {
+describe("route: the required prefix and the static choice index", () => {
+	test("a line short of the required prefix is the missing refusal", () => {
 		const r = asError(route(tailish, "set junk"));
-		expect(r.reason).toBe("enum");
+		expect(r.reason).toBe("missing");
 		expect(r.message).toBe(
-			'Expected /tailish set <key> [on|off]; got "junk". See: /tailish set --help.',
+			"Expected /tailish set <key> <on | off>. See: /tailish set --help.",
 		);
 	});
 
-	test("the line runs once the trailing slot word lands", () => {
+	test("the line runs once the required prefix is filled", () => {
 		const r = asRun(route(tailish, "set junk on"));
 		expect(r.args).toEqual(["junk", "on"]);
 	});
 
-	test("the completer stays live after the repairable wrong word", async () => {
+	test("the completer keeps the short line live for the choice slot", async () => {
+		// The missing refusal is pending while the line may continue: the
+		// choice slot's options stay offerable at their declared position.
 		const complete = argumentCompletions(tailish);
 		await expectRow(complete, "set junk ", [
 			"set junk on ",
@@ -631,32 +645,47 @@ describe("route: a trailing then slot moves as words commit", () => {
 		]);
 	});
 
-	test("the completer drops the enum offers once a reserved word sits in the slot", async () => {
-		// "on" commits as the moving slot's exempt word; committing an enum
-		// word after it demotes "on" to data, so the enum offers go dead.
+	test("a reserved word in the word slot is refused — the choice index alone is exempt", () => {
+		// The reserved scan precedes the required-prefix minimum, and the
+		// exemption is static: "on" is the choice slot's own word, but at the
+		// word slot's index 0 it is supplier data — refused, not pending.
+		const r = asError(route(tailish, "set on"));
+		expect(r.reason).toBe("reserved");
+	});
+
+	test("the completer offers --help alone for the reserved word slot", async () => {
 		const complete = argumentCompletions(tailish);
 		await expectRow(complete, "set on ", ["set on --help "]);
 	});
 
-	test("the offer test rejects a word that would demote a committed reserved word", () => {
-		// The predicate both offer branches read: committing "off" demotes the
-		// committed "on" out of its exemption, so the offer is refused.
-		const rule = tailish.rules[0] as Rule;
-		const reserved = reservedLiterals(tailish);
-		expect(acceptsWord(rule, ["on"], "off", reserved)).toBe(false);
-		// Clean data behind the offered word stays live.
-		expect(acceptsWord(rule, ["junk"], "on", reserved)).toBe(true);
+	test("an earlier reserved word stays refused once the slot word lands", () => {
+		const r = asError(route(tailish, "set off on"));
+		expect(r.reason).toBe("reserved");
+	});
+
+	test("the choice slot's own word is exempt from the reserved scan", () => {
+		// "on" is tree-reserved, but at the choice slot's index it is the
+		// declared grammar: the line runs.
+		const r = asRun(route(tboxish, "g1 on"));
+		expect(r.args).toEqual(["g1", "on"]);
+	});
+
+	test("the glyph subject is exempt from the reserved scan", () => {
+		// "list" is tree-reserved, but the glyph claims the token — the
+		// word-prefix rule's subject exemption — so "+list" routes.
+		const r = asRun(route(tboxish, "+list"));
+		expect(r.args).toEqual(["list"]);
 	});
 });
 
 describe("route: value flags and the = grammar", () => {
 	test("a value flag maps to its value without the =", () => {
-		const r = asRun(route(valish, "grab --code=abc"));
+		const r = asRun(route(valish, "grab x --code=abc"));
 		expect(r.flags.get("code")).toBe("abc");
 	});
 
 	test("a bare value flag is a missing-value error", () => {
-		const r = asError(route(valish, "grab --code"));
+		const r = asError(route(valish, "grab x --code"));
 		expect(r.reason).toBe("missing-value");
 		expect(r.message).toBe(
 			"Flag --code is missing its value; use --code=<value>. See: /valish grab --help.",
@@ -664,7 +693,7 @@ describe("route: value flags and the = grammar", () => {
 	});
 
 	test("an empty = value is an empty-value error", () => {
-		const r = asError(route(valish, "grab --code="));
+		const r = asError(route(valish, "grab x --code="));
 		expect(r.reason).toBe("empty-value");
 		expect(r.message).toBe(
 			"Flag --code has an empty value; use --code=<value>. See: /valish grab --help.",
@@ -685,15 +714,15 @@ describe("route: value flags and the = grammar", () => {
 	});
 
 	test('no quoting inside a value: --code="a b" yields the value "a plus a stray positional b"', () => {
-		const r = asRun(route(valish, 'grab --code="a b"'));
+		const r = asRun(route(valish, 'grab x --code="a b"'));
 		expect(r.flags.get("code")).toBe('"a');
-		expect(r.args).toEqual(['b"']);
+		expect(r.args).toEqual(["x", 'b"']);
 	});
 
 	test("quoting the whole flag token makes inner whitespace part of the value", () => {
-		const r = asRun(route(valish, 'grab "--code=a b"'));
+		const r = asRun(route(valish, 'grab x "--code=a b"'));
 		expect(r.flags.get("code")).toBe("a b");
-		expect(r.args).toEqual([]);
+		expect(r.args).toEqual(["x"]);
 	});
 });
 
@@ -755,8 +784,7 @@ const mixedish = defineCommand({
 		{
 			id: "toolset",
 			match: { kind: "word-prefix", prefix: "+t" },
-			args: "+t<toolset>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "toolset" }],
 			flags: { known: ["v"] },
 		},
 	],
@@ -792,8 +820,14 @@ describe("route: unknown-flag sibling enumeration", () => {
 	});
 
 	test("every enumerated address accepts the offending token when typed back", () => {
-		for (const verb of ["clear", "remove", "forget"]) {
-			expect(route(web, `cookies ${verb} --confirm`)).toMatchObject({
+		// Each verb's own payload grammar rides along: clear takes none, remove
+		// and forget one.
+		for (const [verb, arg] of [
+			["clear", ""],
+			["remove", " x"],
+			["forget", " d"],
+		]) {
+			expect(route(web, `cookies ${verb}${arg} --confirm`)).toMatchObject({
 				kind: "run",
 				flags: new Map([["confirm", true]]),
 			});
@@ -807,7 +841,7 @@ describe("route: unknown-flag sibling enumeration", () => {
 // the `Unknown flag --.` sentence; the head's own errors outrank it.
 const notish = defineCommand({
 	name: "notish",
-	usage: "add [--loud] [-- <message>]",
+	usage: "add [-- <message>]",
 	rules: [
 		{
 			id: "add",
@@ -825,23 +859,26 @@ const wideish = defineCommand({
 		{
 			id: "hold",
 			match: { kind: "fallback" },
-			args: "<a> <b> <c>",
-			maxPositional: 3,
+			slots: [
+				{ kind: "word", name: "a" },
+				{ kind: "word", name: "b" },
+				{ kind: "word", name: "c" },
+			],
 		},
 	],
 });
 
 const sendish = defineCommand({
 	name: "sendish",
-	usage: "send <target> [on|off] [-- <note>]",
+	usage: "send <target> [on | off] [-- <note>]",
 	rules: [
 		{
 			id: "send",
 			match: { kind: "words", word: "send" },
-			args: "<target> [on|off]",
-			subject: true,
-			maxPositional: 2,
-			then: { enum: ["on", "off"], optional: true },
+			slots: [
+				{ kind: "word", name: "target" },
+				{ kind: "choice", options: ["on", "off"], optional: true },
+			],
 			freeform: { label: "<note>" },
 		},
 	],
@@ -854,8 +891,7 @@ const fallbackish = defineCommand({
 		{
 			id: "say",
 			match: { kind: "fallback" },
-			args: "<group>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "group" }],
 			freeform: { label: "<message>" },
 		},
 	],
@@ -868,8 +904,7 @@ const prefixish = defineCommand({
 		{
 			id: "tool",
 			match: { kind: "word-prefix", prefix: "+" },
-			args: "+<toolset>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "toolset" }],
 			freeform: { label: "<message>" },
 		},
 	],
@@ -975,7 +1010,7 @@ describe("route: freeform tail", () => {
 	});
 
 	test("the tail's word does not count toward the payload", () => {
-		// The tail's word is not payload: three head words fit maxPositional 3,
+		// The tail's word is not payload: three head words fill the slot room,
 		// so the line refuses at the rule's site.
 		const r = asError(route(wideish, "a b c -- d"));
 		expect(r.reason).toBe("unclaimed-tail");
@@ -990,15 +1025,15 @@ describe("route: freeform tail", () => {
 		const enumDead = asError(route(kbish, "all bogus -- y"));
 		expect(enumDead.reason).toBe("enum");
 		expect(enumDead.message).toBe(
-			'Expected /kbish all on|off; got "bogus". See: /kbish all --help.',
+			'Expected /kbish all <on | off>; got "bogus". See: /kbish all --help.',
 		);
 	});
 
-	test("composition: the then slot judges the pre-separator payload only", () => {
+	test("composition: the choice slot judges the pre-separator payload only", () => {
 		const run = asRun(route(sendish, "send alice on -- remember the milk"));
 		expect(run.args).toEqual(["alice", "on"]);
 		expect(run.text).toBe("remember the milk");
-		// A then value after the separator is data, not the slot.
+		// A choice value after the separator is data, not the slot.
 		const tailSlot = asRun(route(sendish, "send alice -- on"));
 		expect(tailSlot.args).toEqual(["alice"]);
 		expect(tailSlot.text).toBe("on");
@@ -1044,7 +1079,7 @@ describe("help renderers", () => {
 				"  /web off --help — turn off",
 				"  /web learn --help — learn mode",
 				"  /web status --help — detailed status",
-				"  /web install [chromium|firefox] --help — install a browser",
+				"  /web install [chromium | firefox] --help — install a browser",
 				"  /web profile --help — manage browser profiles",
 				"  /web cookies --help — manage stored cookies",
 				"",
@@ -1078,7 +1113,7 @@ describe("help renderers", () => {
 
 	test("describeCommand renders the grammar from the spec", () => {
 		expect(describeCommand(web)).toBe(
-			"/web on | off | learn | profile | cookies | install [chromium|firefox] | status",
+			"/web on | off | learn | profile | cookies | install [chromium | firefox] | status",
 		);
 	});
 
@@ -1109,7 +1144,7 @@ describe("help renderers", () => {
 		expect(menuLines(note)).toEqual(["  /note --help — take a note"]);
 	});
 
-	test("a word-prefix rule without args renders the glyph address, and a summary puts it on the menu", () => {
+	test("a word-prefix rule's slot 0 renders glued to the glyph, and a summary puts it on the menu", () => {
 		const glyph = defineCommand({
 			name: "tool",
 			usage: "manage tools",
@@ -1117,13 +1152,13 @@ describe("help renderers", () => {
 				{
 					id: "set",
 					match: { kind: "word-prefix", prefix: "+" },
-					maxPositional: 1,
+					slots: [{ kind: "word", name: "name" }],
 					summary: "set a tool",
 				},
 			],
 		});
-		expect(usageLine(glyph, "set")).toBe("Usage: /tool +");
-		expect(menuLines(glyph)).toEqual(["  /tool + --help — set a tool"]);
+		expect(usageLine(glyph, "set")).toBe("Usage: /tool +<name>");
+		expect(menuLines(glyph)).toEqual(["  /tool +<name> --help — set a tool"]);
 	});
 
 	test("an error route's form renders the freeform suffix", () => {
@@ -1187,7 +1222,7 @@ describe("route: display round-trip", () => {
 		const r = asRun(route(tboxish, "+paint on"));
 		expect(r.path).toBe("toolset");
 		expect(helpText(tboxish, r.path).split("\n")[0]).toBe(
-			"Usage: /tboxish +<toolset> [on|off]",
+			"Usage: /tboxish +<toolset> [on | off]",
 		);
 	});
 });
@@ -1225,7 +1260,7 @@ describe("route: reserved words in supplier slots", () => {
 		expect(r.reason).toBe("reserved");
 		expect(r.path).toBe("");
 		expect(r.form).toBe(
-			"tboxish list [--flat] | +<toolset> [on|off] | group <name> [edit|remove] | <group> [on|off]",
+			"tboxish list | +<toolset> [on | off] | group <name> [edit | remove] | <group> [on | off]",
 		);
 		// Rendered byte-identically to unknown-input — same sentence, same level
 		// site; `reason` is the only carrier of the distinction.
@@ -1243,21 +1278,6 @@ describe("route: reserved words in supplier slots", () => {
 
 	test("an own-enum value typed into the subject slot is refused — no value-based exemption", () => {
 		const r = asError(route(tboxish, "group edit"));
-		expect(r.reason).toBe("reserved");
-		// The same word at the enum slot it names is the declared grammar: green.
-		const green = asRun(route(tboxish, "group g1 edit"));
-		expect(green.args).toEqual(["g1", "edit"]);
-	});
-
-	test("a trailing-slot rule's final word at a partial payload is not reserved-refused", () => {
-		// A naive all-args check would refuse "on" here; the judge validates it
-		// as the trailing slot's word, so the line runs.
-		const r = asRun(route(tailish, "set on"));
-		expect(r.args).toEqual(["on"]);
-	});
-
-	test("a trailing-slot rule's earlier word is refused once the slot word lands", () => {
-		const r = asError(route(tailish, "set off on"));
 		expect(r.reason).toBe("reserved");
 	});
 });
@@ -1309,15 +1329,14 @@ describe("argumentCompletions: reserved words", () => {
 		await expectRow(complete, "+", ["+list ", "+legal "]);
 	});
 
-	test("a trailing then slot's supplier word is offered — the slot position the judge exempts", async () => {
-		// "on" is tree-reserved, but committing it fills the trailing `then`
-		// slot — exactly what the router accepts ("set on" runs), so the popup
-		// offers it rather than under-offering a legal line. The completer offers
-		// through the judge's own test (`acceptsWord`), so the two cannot drift.
+	test("a trailing slot's supplier word is offered only at the choice index", async () => {
+		// "on" is tree-reserved and the exemption is static — the choice slot's
+		// index (1), not wherever the line ends — so at "set " the word slot
+		// (index 0) refuses it and the popup drops the supplier's copy.
 		const complete = argumentCompletions(tailish, {
 			set: () => ["junk", "on"],
 		});
-		await expectRow(complete, "set ", ["set junk ", "set on ", "set --help "]);
+		await expectRow(complete, "set ", ["set junk ", "set --help "]);
 	});
 });
 
@@ -1373,7 +1392,10 @@ describe("defineCommand spec validation", () => {
 	test("a selector word starting with a sibling prefix throws (the prefix rule owns every token beginning with the prefix, so the selector is unaddressable)", () => {
 		badSpec(
 			[
-				prefixed("+", { id: "glyph", args: "+<subject>", maxPositional: 1 }),
+				prefixed("+", {
+					id: "glyph",
+					slots: [{ kind: "word", name: "subject" }],
+				}),
 				{ id: "plus", match: { kind: "words", word: "+custom" } },
 			],
 			/unaddressable/,
@@ -1383,7 +1405,10 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				{ id: "plus", match: { kind: "words", word: "+custom" } },
-				prefixed("+", { id: "glyph", args: "+<subject>", maxPositional: 1 }),
+				prefixed("+", {
+					id: "glyph",
+					slots: [{ kind: "word", name: "subject" }],
+				}),
 			],
 			/unaddressable/,
 		);
@@ -1392,11 +1417,13 @@ describe("defineCommand spec validation", () => {
 	test("overlapping sibling prefixes throw (routing stops at the first match, so the later rule never claims the shared tokens)", () => {
 		badSpec(
 			[
-				prefixed("+", { id: "plus", args: "+<subject>", maxPositional: 1 }),
+				prefixed("+", {
+					id: "plus",
+					slots: [{ kind: "word", name: "subject" }],
+				}),
 				prefixed("++", {
 					id: "plusplus",
-					args: "++<subject>",
-					maxPositional: 1,
+					slots: [{ kind: "word", name: "subject" }],
 				}),
 			],
 			/never claims them/,
@@ -1407,10 +1434,12 @@ describe("defineCommand spec validation", () => {
 			[
 				prefixed("++", {
 					id: "plusplus",
-					args: "++<subject>",
-					maxPositional: 1,
+					slots: [{ kind: "word", name: "subject" }],
 				}),
-				prefixed("+", { id: "plus", args: "+<subject>", maxPositional: 1 }),
+				prefixed("+", {
+					id: "plus",
+					slots: [{ kind: "word", name: "subject" }],
+				}),
 			],
 			/never claims them/,
 		);
@@ -1488,10 +1517,7 @@ describe("defineCommand spec validation", () => {
 			],
 			/unreachable/,
 		);
-		badSpec(
-			[prefixed("+", { maxPositional: 1, sub: { usage: "y", rules: [] } })],
-			/unreachable/,
-		);
+		badSpec([prefixed("+", { sub: { usage: "y", rules: [] } })], /unreachable/);
 	});
 
 	test("a second fallback throws (the first owns all remaining input at the level)", () => {
@@ -1513,159 +1539,262 @@ describe("defineCommand spec validation", () => {
 		badSpec([bare(), bare({ id: "home2" })], /second bare/);
 	});
 
-	test("a word-prefix rule without payload room throws (the stripped word is the first positional)", () => {
-		badSpec([prefixed("+")], /arity error/);
+	test("a word-prefix rule without slots throws (the stripped word is slot 0, whose name renders the usage line)", () => {
+		badSpec([prefixed("+")], /no slots/);
 	});
 
-	test("a negative or fractional maxPositional throws (positional room counts payload words)", () => {
-		badSpec([words({ id: "neg", maxPositional: -1 })], /maxPositional -1/);
-		badSpec([words({ id: "frac", maxPositional: 1.5 })], /maxPositional 1.5/);
-	});
-
-	test("a word-prefix rule whose args does not begin with its prefix throws (the usage line would route nothing)", () => {
+	test("a word slot name that cannot render as a token or cannot fill throws, and a repeated name throws", () => {
 		badSpec(
-			[prefixed("+", { args: "<toolset>", maxPositional: 1 })],
-			/must begin with the prefix/,
+			[words({ id: "x", slots: [{ kind: "word", name: "" }] })],
+			/word slot name ""/,
 		);
-	});
-
-	test("a then slot without payload room throws (the enum word must fit in the payload)", () => {
 		badSpec(
-			[words({ id: "mode", then: { enum: ["on", "off"] } })],
-			/at least 1/,
+			[words({ id: "x", slots: [{ kind: "word", name: "a b" }] })],
+			/word slot name "a b"/,
+		);
+		badSpec(
+			[words({ id: "x", slots: [{ kind: "word", name: "<a>" }] })],
+			/word slot name "<a>"/,
+		);
+		badSpec(
+			[words({ id: "x", slots: [{ kind: "word", name: "--on" }] })],
+			/word slot name "--on", which no payload word can fill/,
 		);
 		badSpec(
 			[
 				words({
-					id: "mode",
-					subject: true,
-					maxPositional: 1,
-					then: { enum: ["on", "off"] },
+					id: "x",
+					slots: [
+						{ kind: "word", name: "a" },
+						{ kind: "word", name: "a" },
+					],
 				}),
 			],
-			/at least 2/,
-		);
-		badSpec(
-			[
-				prefixed("+", {
-					args: "+<toolset>",
-					maxPositional: 1,
-					then: { enum: ["on", "off"] },
-				}),
-			],
-			/at least 2/,
+			/declares the word slot name "a" twice/,
 		);
 	});
 
-	test("a then slot with payload words past the slot throws (they would be silently unvalidated)", () => {
+	test("a required slot behind an optional one throws (binding is positional, so it could only fill when the optional slot does)", () => {
 		badSpec(
 			[
 				words({
-					id: "mode",
-					args: "<g> <on>",
-					subject: true,
-					maxPositional: 3,
-					then: { enum: ["on", "off"] },
+					id: "x",
+					slots: [
+						{ kind: "word", name: "a", optional: true },
+						{ kind: "word", name: "b" },
+					],
 				}),
 			],
-			/silently unvalidated/,
-		);
-		// A word-prefix rule is subject-shaped without the flag: the stripped
-		// glyph word is the subject, so the slot pins the payload at two words.
-		badSpec(
-			[
-				prefixed("+", {
-					args: "+<toolset> <on>",
-					maxPositional: 3,
-					then: { enum: ["on", "off"] },
-				}),
-			],
-			/silently unvalidated/,
+			/required slot behind an optional one/,
 		);
 	});
 
-	test("a field the rule's shape never reads throws (it would be silently ignored at run time)", () => {
-		// A sub-carrying rule never runs; only its nested rules do. Its `args`
-		// would render in the menu while nothing routes it.
+	test("requires on a required slot throws (a required slot binds whenever its predecessors bind)", () => {
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [{ kind: "word", name: "a", requires: 1 }],
+				}),
+			],
+			/requires on a required slot/,
+		);
+	});
+
+	test("requires on a slot whose predecessor is not an optional throws (there is no bracket to nest into)", () => {
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [
+						{ kind: "word", name: "a" },
+						{ kind: "word", name: "b", optional: true, requires: 1 },
+					],
+				}),
+			],
+			/predecessor is not an optional/,
+		);
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [{ kind: "word", name: "a", optional: true, requires: 1 }],
+				}),
+			],
+			/predecessor is not an optional/,
+		);
+	});
+
+	test("a requires chain must increase by one per slot (the fold renders one bracket level deeper)", () => {
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [
+						{ kind: "word", name: "a", optional: true },
+						{ kind: "word", name: "b", optional: true, requires: 2 },
+					],
+				}),
+			],
+			/chain must increase by one/,
+		);
+	});
+
+	test("a nested chain runs to the end of the slot list (a later word slot could only fill behind the nested one)", () => {
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [
+						{ kind: "word", name: "a", optional: true },
+						{ kind: "word", name: "b", optional: true, requires: 1 },
+						{ kind: "word", name: "c", optional: true },
+					],
+				}),
+			],
+			/run to the end of the slot list/,
+		);
+	});
+
+	test("a word-prefix rule whose head slot is optional or a choice throws (the glyph demands a word at slot 0, and a choice there is never offered)", () => {
+		badSpec(
+			[
+				prefixed("+", {
+					slots: [{ kind: "word", name: "toolset", optional: true }],
+				}),
+			],
+			/optional first slot/,
+		);
+		badSpec(
+			[
+				prefixed("+", {
+					slots: [{ kind: "choice", options: ["on", "off"] }],
+				}),
+			],
+			/first slot is a choice/,
+		);
+	});
+
+	test("a choice slot throws unless it is the rule's single last slot", () => {
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [
+						{ kind: "choice", options: ["on", "off"] },
+						{ kind: "word", name: "a" },
+					],
+				}),
+			],
+			/not last/,
+		);
+		// An optional choice anywhere but last is unrepresentable: a positional
+		// slot cannot be skipped, so the following word is indistinguishable
+		// from the verb.
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [
+						{ kind: "word", name: "a" },
+						{ kind: "choice", options: ["on", "off"], optional: true },
+						{ kind: "word", name: "b", optional: true },
+					],
+				}),
+			],
+			/not last/,
+		);
+		badSpec(
+			[
+				words({
+					id: "x",
+					slots: [
+						{ kind: "choice", options: ["on", "off"] },
+						{ kind: "choice", options: ["up", "down"], optional: true },
+					],
+				}),
+			],
+			/second choice slot/,
+		);
+	});
+
+	test("a fallback whose first slot is a choice throws (the level's first token is claim territory, and the completer offers it through the supplier map alone)", () => {
+		badSpec(
+			[fallback({ slots: [{ kind: "choice", options: ["on", "off"] }] })],
+			/first slot is a choice/,
+		);
+	});
+
+	test("a sub-carrying rule declaring slots throws (the sub runs, not the rule)", () => {
 		badSpec(
 			[
 				words({
 					id: "fam",
-					args: "<x>",
+					slots: [{ kind: "word", name: "x" }],
 					sub: { usage: "y", rules: [fallback({ id: "leaf" })] },
 				}),
 			],
 			/never does/,
 		);
-		// A carried flag would be dead for the same reason: the sub runs, not
-		// the rule that declares it.
+	});
+
+	test("a bare rule declaring payload fields throws (it runs only on empty input)", () => {
 		badSpec(
-			[
-				words({
-					id: "fam",
-					flags: { known: ["confirm"] },
-					sub: { usage: "y", rules: [fallback({ id: "leaf" })] },
-				}),
-			],
-			/never does/,
+			[bare({ slots: [{ kind: "word", name: "x" }] })],
+			/only on empty input/,
 		);
-		// A bare rule runs only on empty input; payload fields never apply.
-		badSpec([bare({ maxPositional: 1 })], /only on empty input/);
-		// A bare rule's `args` would render usage grammar no input reaches.
-		badSpec([bare({ args: "<x>" })], /only on empty input/);
 	});
 
 	test("a field name the spec types do not know is dead too (a typo cannot silently no-op)", () => {
 		const rule = {
 			id: "typo",
 			match: { kind: "words", word: "a" } as const,
-			maxPositonal: 1,
+			maxPositional: 1,
 		};
-		badSpec([rule], /maxPositonal.*its words rule never reads/);
+		badSpec([rule], /maxPositional.*its words rule never reads/);
 	});
 
-	test('a then slot without args, an empty enum, or a "--"-prefixed value throws, and subject without then throws', () => {
+	test('a choice slot with an empty option list, a "--"-prefixed option, or an option that cannot render as one grammar token throws', () => {
 		badSpec(
-			[words({ id: "mode", maxPositional: 1, then: { enum: ["on", "off"] } })],
-			/without args/,
+			[words({ id: "mode", slots: [{ kind: "choice", options: [] }] })],
+			/empty option list/,
 		);
 		badSpec(
 			[
 				words({
 					id: "mode",
-					args: "<mode>",
-					maxPositional: 1,
-					then: { enum: [] },
-				}),
-			],
-			/empty enum/,
-		);
-		badSpec(
-			[
-				words({
-					id: "mode",
-					args: "<mode>",
-					maxPositional: 1,
-					then: { enum: ["--on"] },
+					slots: [{ kind: "choice", options: ["--on"] }],
 				}),
 			],
 			/no payload word can equal/,
 		);
-		badSpec([words({ id: "s", subject: true })], /subject without a then slot/);
+		badSpec(
+			[
+				words({
+					id: "mode",
+					slots: [{ kind: "choice", options: ["on off"] }],
+				}),
+			],
+			/choice option "on off"/,
+		);
 	});
 
 	test("a dead field inside a sub names its route path", () => {
+		// The const launders object freshness, so the unknown field passes the
+		// type's excess-property check and the runtime dead-key check throws.
+		const leaf = {
+			id: "leaf",
+			match: { kind: "fallback" } as const,
+			subject: true,
+		};
 		badSpec(
 			[
 				words({
 					id: "fam",
-					sub: {
-						usage: "y",
-						rules: [fallback({ id: "leaf", subject: true })],
-					},
+					sub: { usage: "y", rules: [leaf] },
 				}),
 			],
-			/"fam\/leaf" declares subject/,
+			/"fam\/leaf" declares "subject"/,
 		);
 	});
 
@@ -1704,34 +1833,23 @@ describe("defineCommand spec validation", () => {
 		badSpec([words({ id: "add", freeform: { label: "" } })], /empty label/);
 	});
 
-	test("a fallback declaring freeform without args, or without payload room, throws (the rendered form would describe a line no input routes to)", () => {
-		badSpec([fallback({ freeform: { label: "<message>" } })], /without args/);
-		// args alone is not enough: maxPositional defaults to 0, so every input
-		// the claim admits is over the bound and dies as an arity error.
-		badSpec(
-			[fallback({ args: "<group>", freeform: { label: "<message>" } })],
-			/arity error/,
-		);
+	test("a fallback declaring freeform without slots throws (the rendered form would describe a line no input routes to)", () => {
+		badSpec([fallback({ freeform: { label: "<message>" } })], /without slots/);
 	});
 
-	test("a word-prefix rule declaring freeform without a head word past its prefix throws (the rendered line would die as an empty subject)", () => {
-		// Without args the form falls back to the address: /cmd +x [-- <m>] —
-		// but typing that line slices the prefix off the only payload word.
-		badSpec(
-			[prefixed("+x", { maxPositional: 1, freeform: { label: "<message>" } })],
-			/no head word past the prefix/,
-		);
-		// args that is the bare prefix renders the same dead line.
-		badSpec(
-			[
-				prefixed("+x", {
-					args: "+x",
-					maxPositional: 1,
-					freeform: { label: "<message>" },
-				}),
-			],
-			/no head word past the prefix/,
-		);
+	test("a word-prefix rule declaring freeform renders its head word (the head check above refuses a slotless one)", () => {
+		expect(() =>
+			defineCommand({
+				name: "ok",
+				usage: "x",
+				rules: [
+					prefixed("+x", {
+						slots: [{ kind: "word", name: "toolset" }],
+						freeform: { label: "<message>" },
+					}),
+				],
+			}),
+		).not.toThrow();
 	});
 
 	test("an empty flag name throws (a bare -- would resolve as the flag and the amputation would silently strip it)", () => {
@@ -1833,9 +1951,9 @@ describe("path-typed dispatch", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Argument completions over the word-prefix/subject/then specs: the constructs
-// the hardest matrix rows need. No suppliers — free-form payload positions
-// complete nothing, and the closed verb slot offers the enum words.
+// Argument completions over the word-prefix/subject/choice-slot specs: the
+// constructs the hardest matrix rows need. No suppliers — free-form payload
+// positions complete nothing, and the closed verb slot offers the enum words.
 // ---------------------------------------------------------------------------
 
 describe("argumentCompletions: tboxish", () => {
@@ -1852,7 +1970,7 @@ describe("argumentCompletions: tboxish", () => {
 		}
 	});
 
-	test("the then slot after a committed subject, and the room-full states", async () => {
+	test("the choice slot after a committed subject, and the room-full states", async () => {
 		const rows: Array<[string, string[] | null]> = [
 			["+paint on ", ["+paint on --help "]],
 			["+paint on x ", ["+paint on x --help "]],
@@ -1875,7 +1993,7 @@ describe("argumentCompletions: tboxish", () => {
 describe("argumentCompletions: kbish", () => {
 	const complete = argumentCompletions(kbish);
 
-	test("required-then liveness and dead prefixes", async () => {
+	test("required-choice liveness and dead prefixes", async () => {
 		const rows: Array<[string, string[] | null]> = [
 			["", ["all ", "--help "]],
 			["a", ["all "]],
@@ -1900,9 +2018,9 @@ describe("argumentCompletions: kbish", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Argument completions with suppliers over the word-prefix/subject/then
-// specs: the slots own their words and the supplier waits. The glyph timing
-// and the contested-fallback union live in fixtures.test.ts.
+// Argument completions with suppliers over the word-prefix/subject/
+// choice-slot specs: the slots own their words and the supplier waits. The
+// glyph timing and the contested-fallback union live in fixtures.test.ts.
 // ---------------------------------------------------------------------------
 
 describe("argumentCompletions: tboxish with suppliers", () => {
@@ -1911,11 +2029,11 @@ describe("argumentCompletions: tboxish with suppliers", () => {
 			["alpha", "beta"].filter((n) => n.startsWith(partial)),
 	});
 
-	test("subjects and then slots own their words; the supplier waits", async () => {
+	test("word and choice slots own their words; the supplier waits", async () => {
 		const rows: Array<[string, string[] | null]> = [
 			["group ", ["group alpha ", "group beta ", "group --help "]],
 			["group a", ["group alpha "]],
-			// The then slot owns position 1 — the supplier is not consulted.
+			// The choice slot owns position 1 — the supplier is not consulted.
 			[
 				"group alpha ",
 				["group alpha edit ", "group alpha remove ", "group alpha --help "],
@@ -2012,9 +2130,9 @@ describe("argumentCompletions: the freeform silent region", () => {
 });
 
 // The liveness property lives on `sweepLiveness`; this spot-checks it over
-// the spec carrying the hardest constructs — the glyph path, the enum slot
-// behind a subject, and the under-arity states the walker must keep offering
-// candidates at — so it cannot pass vacuously.
+// the spec carrying the hardest constructs — the glyph path, the choice slot
+// behind the stripped word, and the missing-prefix states the walker must
+// keep offering candidates at — so it cannot pass vacuously.
 describe("argumentCompletions: liveness property", () => {
 	test("tboxish: every offered whole-word line routes or awaits a word", async () => {
 		const reachable = await sweepLiveness(tboxish, {
@@ -2026,11 +2144,251 @@ describe("argumentCompletions: liveness property", () => {
 		expect(reachable.has("+paint on")).toBe(true);
 		expect(reachable.has("group g1 edit")).toBe(true);
 	});
+});
 
-	test("tailish: the exempt supplier offer of a reserved word stays live", async () => {
-		// "on" is offerable at the moving slot; the walk must not offer a
-		// continuation that demotes it to data.
-		const reachable = await sweepLiveness(tailish, { set: () => ["on"] });
-		expect(reachable.has("set on")).toBe(true);
+// ---------------------------------------------------------------------------
+// The derivation table: each slot kind required and optional, the nested
+// optional fold, and the freeform suffix's composition.
+// ---------------------------------------------------------------------------
+
+describe("derive: the grammar rendered from the slots", () => {
+	function usageOf(extra: Partial<Rule> = {}): string {
+		const spec = defineCommand({
+			name: "d",
+			usage: "x",
+			rules: [{ id: "go", match: { kind: "words", word: "go" }, ...extra }],
+		});
+		return usageLine(spec, "go");
+	}
+
+	test("each slot kind renders by declared requiredness only", () => {
+		expect(usageOf({ slots: [{ kind: "word", name: "name" }] })).toBe(
+			"Usage: /d go <name>",
+		);
+		expect(
+			usageOf({ slots: [{ kind: "word", name: "name", optional: true }] }),
+		).toBe("Usage: /d go [<name>]");
+		expect(
+			usageOf({ slots: [{ kind: "choice", options: ["on", "off"] }] }),
+		).toBe("Usage: /d go <on | off>");
+		expect(
+			usageOf({
+				slots: [{ kind: "choice", options: ["on", "off"], optional: true }],
+			}),
+		).toBe("Usage: /d go [on | off]");
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "a" },
+					{ kind: "word", name: "b", optional: true },
+				],
+			}),
+		).toBe("Usage: /d go <a> [<b>]");
+	});
+
+	test("empty slots render the bare address", () => {
+		expect(usageOf({})).toBe("Usage: /d go");
+	});
+
+	test("a word-prefix rule's slot 0 glues to the glyph", () => {
+		const spec = defineCommand({
+			name: "d",
+			usage: "x",
+			rules: [
+				{
+					id: "go",
+					match: { kind: "word-prefix", prefix: "+" },
+					slots: [
+						{ kind: "word", name: "toolset" },
+						{ kind: "choice", options: ["on", "off"], optional: true },
+					],
+				},
+			],
+		});
+		expect(usageLine(spec, "go")).toBe("Usage: /d +<toolset> [on | off]");
+	});
+
+	test("a nested optional folds into the preceding optional's brackets", () => {
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "domain", optional: true },
+					{ kind: "word", name: "name", optional: true, requires: 1 },
+				],
+			}),
+		).toBe("Usage: /d go [<domain> [<name>]]");
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "a", optional: true },
+					{ kind: "word", name: "b", optional: true, requires: 1 },
+					{ kind: "word", name: "c", optional: true, requires: 2 },
+				],
+			}),
+		).toBe("Usage: /d go [<a> [<b> [<c>]]]");
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "a", optional: true },
+					{ kind: "word", name: "b", optional: true, requires: 1 },
+					{ kind: "choice", options: ["on", "off"], optional: true },
+				],
+			}),
+		).toBe("Usage: /d go [<a> [<b>]] [on | off]");
+		const prefixedNest = defineCommand({
+			name: "d",
+			usage: "x",
+			rules: [
+				{
+					id: "go",
+					match: { kind: "word-prefix", prefix: "+" },
+					slots: [
+						{ kind: "word", name: "toolset" },
+						{ kind: "word", name: "domain", optional: true },
+						{ kind: "word", name: "name", optional: true, requires: 1 },
+					],
+				},
+			],
+		});
+		expect(usageLine(prefixedNest, "go")).toBe(
+			"Usage: /d +<toolset> [<domain> [<name>]]",
+		);
+	});
+
+	test("the freeform suffix still appends to the folded grammar", () => {
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "domain", optional: true },
+					{ kind: "word", name: "name", optional: true, requires: 1 },
+				],
+				freeform: { label: "<note>" },
+			}),
+		).toBe("Usage: /d go [<domain> [<name>]] [-- <note>]");
+		expect(
+			usageOf({
+				slots: [{ kind: "word", name: "a" }],
+				freeform: { label: "<note>" },
+			}),
+		).toBe("Usage: /d go <a> [-- <note>]");
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Suite equivalence: the consumer grammar rows as slot declarations, asserted
+// on the rendered form and the route.
+// ---------------------------------------------------------------------------
+
+describe("suite equivalence: the consumer grammar rows", () => {
+	const eq = defineCommand({
+		name: "eq",
+		usage:
+			"all <on | off> | install [chromium | firefox] | tools [read | write | off] | file [<file>] | guide <domain> [<guide>] | spec <domain> <spec> | solo <target> | +<toolset> [on | off] | <verb>",
+		rules: [
+			{
+				id: "all",
+				match: { kind: "words", word: "all" },
+				slots: [{ kind: "choice", options: ["on", "off"] }],
+			},
+			{
+				id: "install",
+				match: { kind: "words", word: "install" },
+				slots: [
+					{ kind: "choice", options: ["chromium", "firefox"], optional: true },
+				],
+			},
+			{
+				id: "tools",
+				match: { kind: "words", word: "tools" },
+				slots: [
+					{ kind: "choice", options: ["read", "write", "off"], optional: true },
+				],
+			},
+			{
+				id: "file",
+				match: { kind: "words", word: "file" },
+				slots: [{ kind: "word", name: "file", optional: true }],
+			},
+			{
+				id: "guide",
+				match: { kind: "words", word: "guide" },
+				slots: [
+					{ kind: "word", name: "domain" },
+					{ kind: "word", name: "guide", optional: true },
+				],
+			},
+			{
+				id: "spec",
+				match: { kind: "words", word: "spec" },
+				slots: [
+					{ kind: "word", name: "domain" },
+					{ kind: "word", name: "spec" },
+				],
+			},
+			{
+				id: "solo",
+				match: { kind: "words", word: "solo" },
+				slots: [{ kind: "word", name: "target" }],
+			},
+			{
+				id: "glyph",
+				match: { kind: "word-prefix", prefix: "+" },
+				slots: [
+					{ kind: "word", name: "toolset" },
+					{ kind: "choice", options: ["on", "off"], optional: true },
+				],
+			},
+			{
+				id: "echo",
+				match: { kind: "fallback" },
+				slots: [{ kind: "word", name: "verb" }],
+			},
+		],
+	});
+
+	test("each row renders its slot grammar", () => {
+		expect(usageLine(eq, "all")).toBe("Usage: /eq all <on | off>");
+		expect(usageLine(eq, "install")).toBe(
+			"Usage: /eq install [chromium | firefox]",
+		);
+		expect(usageLine(eq, "tools")).toBe(
+			"Usage: /eq tools [read | write | off]",
+		);
+		expect(usageLine(eq, "file")).toBe("Usage: /eq file [<file>]");
+		expect(usageLine(eq, "guide")).toBe("Usage: /eq guide <domain> [<guide>]");
+		expect(usageLine(eq, "spec")).toBe("Usage: /eq spec <domain> <spec>");
+		expect(usageLine(eq, "solo")).toBe("Usage: /eq solo <target>");
+		expect(usageLine(eq, "glyph")).toBe("Usage: /eq +<toolset> [on | off]");
+	});
+
+	test("each row routes the lines its grammar states", () => {
+		// `all on | off`: the required choice.
+		expect(asRun(route(eq, "all on")).args).toEqual(["on"]);
+		expect(asError(route(eq, "all")).reason).toBe("missing");
+		expect(asError(route(eq, "all junk")).reason).toBe("enum");
+		// Optional choices: bare tools runs (the state print), a verb sets it,
+		// a wrong one dies as enum.
+		expect(asRun(route(eq, "install firefox")).args).toEqual(["firefox"]);
+		expect(asRun(route(eq, "install")).args).toEqual([]);
+		expect(asRun(route(eq, "tools")).args).toEqual([]);
+		expect(asRun(route(eq, "tools write")).args).toEqual(["write"]);
+		expect(asError(route(eq, "tools bogus")).reason).toBe("enum");
+		// Optional words.
+		expect(asRun(route(eq, "file")).args).toEqual([]);
+		expect(asRun(route(eq, "file f")).args).toEqual(["f"]);
+		expect(asRun(route(eq, "guide d g")).args).toEqual(["d", "g"]);
+		expect(asRun(route(eq, "guide d")).args).toEqual(["d"]);
+		// Two required words.
+		expect(asRun(route(eq, "spec d s")).args).toEqual(["d", "s"]);
+		expect(asError(route(eq, "spec d")).reason).toBe("missing");
+		// The tbox solo/focus target: one required word, `+` stays handler-owned.
+		expect(asRun(route(eq, "solo mygroup")).args).toEqual(["mygroup"]);
+		expect(asError(route(eq, "solo")).reason).toBe("missing");
+		// The glyph rule: stripped word first, optional choice last.
+		expect(asRun(route(eq, "+paint on")).args).toEqual(["paint", "on"]);
+		expect(asRun(route(eq, "+paint")).args).toEqual(["paint"]);
+		// The menu-echo fallback: one required word, over-supply refused.
+		expect(asRun(route(eq, "bogus")).args).toEqual(["bogus"]);
+		expect(asError(route(eq, "bogus extra")).reason).toBe("arity");
 	});
 });

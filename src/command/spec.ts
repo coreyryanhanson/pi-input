@@ -20,28 +20,39 @@ export interface RuleFlags {
 	values?: readonly string[];
 }
 
-/** A closed verb slot validated after the payload. */
-export interface RuleThen {
-	/** The words the slot accepts. */
-	enum: readonly string[];
-	/** Whether the slot's absence is admitted. */
+/** One positional payload slot. Ordered: the slot's index is its position
+ * in the run's `args` — a word-prefix rule's stripped word is slot 0's
+ * value, so the glyph token joins the payload but not the args. */
+export type Slot =
+	// One free-form word. Required unless `optional`; the handler receives it
+	// in `args` at the slot's index, under the slot's `name`. `requires`
+	// nests the optional slot inside the preceding optional's brackets in the
+	// derived grammar (`[<domain> [<name>]]`) — render only: positional
+	// binding already guarantees a slot fills only after every earlier slot.
+	| { kind: "word"; name: string; optional?: boolean; requires?: number }
+	| ChoiceSlot;
+
+/** Closed verb set: the word must be one of `options`. At most one per
+ * rule, and last (validate.ts's invariants) — absence is only expressible
+ * at the end of input. */
+export interface ChoiceSlot {
+	kind: "choice";
+	options: readonly string[];
 	optional?: boolean;
 }
 
 export interface Rule {
 	id: string;
 	match: Match;
-	/** Grammar for help, e.g. `<domain> [guide]`. */
-	args?: string;
+	/** The positional payload slots, in binding order; default none. The
+	 * derived help grammar renders them (derive.ts's `grammarOf`), nested
+	 * optionals (`requires`) included; required slots form a prefix, and the
+	 * router refuses a line that leaves one unfilled. */
+	slots?: readonly Slot[];
 	/** One-line description; declaring one adds the rule to `menuLines`. */
 	summary?: string;
 	details?: readonly string[];
 	flags?: RuleFlags;
-	/** Payload words allowed after the matched selector word; default 0. */
-	maxPositional?: number;
-	/** The first payload word is a free-form subject; the enum slot, when present, follows it. */
-	subject?: boolean;
-	then?: RuleThen;
 	/** Freeform tail: after a `--` separator, the raw remainder of the line is
 	 * this field's value — one string, unsplit and undecoded; quoting has
 	 * ended. The label is the grammar token rendered as `… [-- <label>]`.
@@ -79,6 +90,9 @@ export type ErrorReason =
 	| "missing-value"
 	| "empty-value"
 	| "arity"
+	// Under-supply: a required slot's word is absent (`arity` is
+	// over-supply only — the two refusals never share a sentence).
+	| "missing"
 	| "enum"
 	| "empty-subject"
 	| "unknown-input"
@@ -136,14 +150,6 @@ export type Handler<Ctx, Path = string> = (
 	},
 ) => Promise<void>;
 
-/** Whether a rule's first positional is a subject: declared with
- * `subject: true`, or inherent to a word-prefix rule, whose stripped glyph
- * word is the subject the slot follows. Validation and judgment must agree
- * on this. */
-export function isSubjectShaped(rule: Rule): boolean {
-	return rule.subject === true || rule.match.kind === "word-prefix";
-}
-
 /** The word or prefix a rule's match claims, `undefined` for fallback and
  * bare rules — the string validation checks for emptiness and `--` clashes. */
 export function selectorOf(rule: Rule): string | undefined {
@@ -152,16 +158,36 @@ export function selectorOf(rule: Rule): string | undefined {
 	return undefined;
 }
 
-/** How many payload words the rule accepts beyond its selector word. */
+/** How many payload words the rule accepts beyond its selector word: the
+ * declared slot count. */
 export function positionalRoom(rule: Rule): number {
-	return rule.maxPositional ?? 0;
+	return rule.slots?.length ?? 0;
 }
 
-/** The payload index the closed verb slot fills in the run's `args`: after
- * the subject for a subject-shaped rule (1), else the last positional —
- * where the enum word finally sits once the line runs. Undefined without a
- * `then` slot; the completer reads it to answer the slot. */
-export function slotIndex(rule: Rule): number | undefined {
-	if (rule.then === undefined) return undefined;
-	return isSubjectShaped(rule) ? 1 : positionalRoom(rule) - 1;
+/** How many leading slots are required — the payload minimum the judge
+ * refuses under when unfilled (`missing`). Binding is positional, so
+ * validation pins required slots to a prefix and this is their count. */
+export function requiredPrefix(rule: Rule): number {
+	const slots = rule.slots;
+	if (slots === undefined) return 0;
+	let count = 0;
+	for (const slot of slots) {
+		if (slot.optional === true) break;
+		count += 1;
+	}
+	return count;
+}
+
+/** The rule's choice slot and the args index it fills — validation pins a
+ * choice to the last slot. Undefined without a choice slot; the judge and
+ * the completer share it. */
+export function choiceSlot(
+	rule: Rule,
+): { index: number; slot: ChoiceSlot } | undefined {
+	const slots = rule.slots;
+	if (slots === undefined) return undefined;
+	for (const [index, slot] of slots.entries()) {
+		if (slot.kind === "choice") return { index, slot };
+	}
+	return undefined;
 }

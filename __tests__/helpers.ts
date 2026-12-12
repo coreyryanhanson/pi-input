@@ -13,6 +13,7 @@ import {
 } from "../src/command/index.ts";
 import { scan } from "../src/command/parse.ts";
 import { joinAddr } from "../src/command/derive.ts";
+import { requiredPrefix } from "../src/command/spec.ts";
 import { expect } from "vitest";
 
 /** The completed lines one callback call yields; null flattens to []. */
@@ -67,19 +68,42 @@ export function asError<R extends Route<string>>(
 
 /** Route's verdict on a completed line, for the liveness sweep: null when the
  * line is live — it runs, answers help (the router's own vocabulary, accepted
- * before every check), or answers arity while still short of the payload room
- * it awaits — and the dead outcome's reason otherwise. An arity error splits
- * by behavior, not by reading the rule: appending payload words escapes an
- * under-arity error within two words (subject and enum slot at most), while
- * an over-arity one stays arity whatever follows — adding a word never
- * changes which rule runs, since selection is prefix-based. */
+ * before every check), or answers `missing`/`arity` while filler words can
+ * still change the answer — and the dead outcome's reason otherwise. The
+ * probe depth is the spec's longest required prefix among its leaf rules:
+ * past that many filler words every rule's minimum is exhausted, so an
+ * `arity` that persists through the probes is over-supply (adding a word
+ * never changes which rule runs, since selection is prefix-based), while
+ * anything else the probes produce — a run, a repairable refusal — is live. */
+function requiredProbeDepth(command: Command): number {
+	let depth = 0;
+	const walk = (group: Group): void => {
+		for (const rule of group.rules) {
+			if (rule.sub === undefined) {
+				depth = Math.max(depth, requiredPrefix(rule));
+			} else {
+				walk(rule.sub);
+			}
+		}
+	};
+	walk(command);
+	return depth;
+}
+
 function livenessVerdict(command: Command, line: string): string | null {
 	const outcome = route(command, line);
 	if (outcome.kind === "run" || outcome.kind === "help") return null;
-	if (outcome.reason !== "arity") return outcome.reason;
-	for (const attempt of [`${line} x`, `${line} x x`]) {
-		const more = route(command, attempt);
-		if (!(more.kind === "error" && more.reason === "arity")) return null;
+	if (outcome.reason !== "arity" && outcome.reason !== "missing") {
+		return outcome.reason;
+	}
+	for (let i = 1; i <= requiredProbeDepth(command); i++) {
+		const more = route(command, line + " x".repeat(i));
+		if (!(
+			more.kind === "error" &&
+			(more.reason === "arity" || more.reason === "missing")
+		)) {
+			return null;
+		}
 	}
 	return "over-arity";
 }

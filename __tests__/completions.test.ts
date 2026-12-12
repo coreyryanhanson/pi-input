@@ -1,5 +1,11 @@
 import { completionValue } from "../src/command/emit.ts";
 import { scan, type ScanTail } from "../src/command/parse.ts";
+import {
+	argumentCompletions,
+	defineCommand,
+	type CompletionSlot,
+} from "../src/command/index.ts";
+import { expectRow } from "./helpers.ts";
 import { describe, expect, test } from "vitest";
 
 // ---------------------------------------------------------------------------
@@ -177,4 +183,40 @@ describe("completionValue", () => {
 			).toEqual(tokens);
 		},
 	);
+});
+
+// ---------------------------------------------------------------------------
+// The declared slot's identity: a supplier filling a word slot sees the
+// slot's `name` — the identity a later slot's candidates can key on — while
+// a contested position (no settled slot yet) carries none.
+// ---------------------------------------------------------------------------
+
+describe("CompletionSlot.name", () => {
+	test("a supplier sees the declared word slot's name at its position", async () => {
+		const spec = defineCommand({
+			name: "named",
+			usage: "set <key> <on | off>",
+			rules: [
+				{
+					id: "set",
+					match: { kind: "words", word: "set" },
+					slots: [
+						{ kind: "word", name: "key" },
+						{ kind: "choice", options: ["on", "off"] },
+					],
+				},
+			],
+		});
+		const seen: CompletionSlot[] = [];
+		const complete = argumentCompletions(spec, {
+			set: (partial, slot) => {
+				seen.push(slot);
+				return [partial.toUpperCase() || "KEY"];
+			},
+		});
+		await expectRow(complete, "set ", ["set KEY ", "set --help "]);
+		// Position 0 is the word slot `key`; the choice slot owns position 1
+		// and never consults the supplier.
+		expect(seen).toEqual([{ position: 0, words: [], flags: [], name: "key" }]);
+	});
 });

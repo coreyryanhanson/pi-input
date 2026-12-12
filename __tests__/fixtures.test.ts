@@ -1,4 +1,3 @@
-// oxlint-disable no-thenable -- `then` is the spec's closed-verb-slot field, not a promise
 /**
  * No-lock-in fixtures: the two real consumer grammars, encoded as specs and
  * asserted against the actual routes and help output. Sources:
@@ -44,14 +43,13 @@ type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
 // --status/--refresh/--revoke bools and --code/--redirect-uri values.
 const oauth = defineGroup({
 	usage:
-		"[<domain> [grant] [--status|--refresh|--revoke|--code=<code>]] | init <domain> [flags]",
+		"[<domain> [<grant>] [--status|--refresh|--revoke|--code=<code>]] | init <domain>",
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
 		{
 			id: "init",
 			match: { kind: "words", word: "init" },
-			args: "<domain> [flags]",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "domain" }],
 			flags: {
 				values: [
 					"grant",
@@ -76,8 +74,10 @@ const oauth = defineGroup({
 		{
 			id: "plain",
 			match: { kind: "fallback" },
-			args: "<domain> [grant]",
-			maxPositional: 2,
+			slots: [
+				{ kind: "word", name: "domain" },
+				{ kind: "word", name: "grant", optional: true },
+			],
 			flags: {
 				known: ["status", "refresh", "revoke"],
 				values: ["code", "redirect-uri"],
@@ -88,9 +88,8 @@ const oauth = defineGroup({
 });
 
 // api-toggle.ts: bare /api bootstrap shows the info-level usage block; the
-// unknown mode is the fallback echo arm; the oauth rule carries
-// maxPositional: 2 — the free-form spec tail is a second positional, so a
-// spec containing spaces must be quoted.
+// unknown mode is the fallback echo arm; the oauth rule carries two required
+// word slots (<domain>, <spec>), so a spec containing spaces must be quoted.
 const bootstrap = defineGroup({
 	usage: "oauth <domain> <spec>",
 	rules: [
@@ -98,28 +97,29 @@ const bootstrap = defineGroup({
 		{
 			id: "oauth",
 			match: { kind: "words", word: "oauth" },
-			args: "<domain> <spec>",
-			maxPositional: 2,
+			slots: [
+				{ kind: "word", name: "domain" },
+				{ kind: "word", name: "spec" },
+			],
 		},
 		{
 			id: "unknown-mode",
 			match: { kind: "fallback" },
-			args: "<mode>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "mode" }],
 		},
 	],
 });
 
 // api-toggle.ts: measured arities — on/off/learn/status zero-arity
-// (NO_ARG_SUBS), helpers [domain] (helpers-command.ts), secrets
+// (NO_ARG_SUBS), helpers [<domain>] (helpers-command.ts), secrets
 // [domain [name]] with --delete (secrets-command.ts), verify <domain>
-// [guide] with --force (verify-command.ts), delete <domain> [guide]
+// [<guide>] with --force (verify-command.ts), delete <domain> [<guide>]
 // (delete-command.ts); the default arm is a declared terminal fallback
 // (api-toggle.ts).
 const api = defineCommand({
 	name: "api",
 	usage:
-		"on | off | learn | status | helpers [domain] | secrets [domain [name]] [--delete] | verify <domain> [guide] [--force] | delete <domain> [guide] | oauth … | bootstrap oauth <domain> <spec>",
+		"on | off | learn | status | helpers [<domain>] | secrets [<domain> [<name>]] | verify <domain> [<guide>] | delete <domain> [<guide>] | oauth … | bootstrap oauth <domain> <spec>",
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
 		{
@@ -145,31 +145,36 @@ const api = defineCommand({
 		{
 			id: "helpers",
 			match: { kind: "words", word: "helpers" },
-			args: "[domain]",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "domain", optional: true }],
 			summary: "list local helpers",
 		},
 		{
 			id: "secrets",
 			match: { kind: "words", word: "secrets" },
-			args: "[domain [name]] [--delete]",
-			maxPositional: 2,
+			slots: [
+				{ kind: "word", name: "domain", optional: true },
+				{ kind: "word", name: "name", optional: true, requires: 1 },
+			],
 			flags: { known: ["delete"] },
 			summary: "list/provision stored secrets (names only)",
 		},
 		{
 			id: "verify",
 			match: { kind: "words", word: "verify" },
-			args: "<domain> [guide] [--force]",
-			maxPositional: 2,
+			slots: [
+				{ kind: "word", name: "domain" },
+				{ kind: "word", name: "guide", optional: true },
+			],
 			flags: { known: ["force"] },
 			summary: "verify a guide's ops against its live API (stamps verified)",
 		},
 		{
 			id: "delete",
 			match: { kind: "words", word: "delete" },
-			args: "<domain> [guide]",
-			maxPositional: 2,
+			slots: [
+				{ kind: "word", name: "domain" },
+				{ kind: "word", name: "guide", optional: true },
+			],
 			summary: "delete a guide directory (human-typed recovery gesture)",
 		},
 		{
@@ -184,7 +189,11 @@ const api = defineCommand({
 			sub: bootstrap,
 			summary: "agent-driven OAuth2 bootstrap (enables learn)",
 		},
-		{ id: "unknown", match: { kind: "fallback" }, maxPositional: 1 },
+		{
+			id: "unknown",
+			match: { kind: "fallback" },
+			slots: [{ kind: "word", name: "verb" }],
+		},
 	],
 });
 
@@ -218,7 +227,7 @@ describe("fixture /api: routes", () => {
 		});
 	});
 
-	test("secrets: [domain [name]] with --delete", () => {
+	test("secrets: nested optional with --delete", () => {
 		const cases: Array<[string, RunRoute]> = [
 			["secrets", { kind: "run", args: [], flags: new Map() }],
 			["secrets d", { kind: "run", args: ["d"] }],
@@ -335,8 +344,9 @@ describe("fixture /api: routes", () => {
 		expect(eq.message).toBe(
 			"Unknown flag --code=x for /api oauth. Known on: /api oauth init.",
 		);
-		// The enumerated address typed back with the token runs.
-		expect(route(api, "oauth init --code=x")).toMatchObject({
+		// The enumerated address typed back with the token runs (the domain
+		// rides along: init's slot is required).
+		expect(route(api, "oauth init d --code=x")).toMatchObject({
 			kind: "run",
 			path: "oauth/init",
 			flags: new Map([["code", "x"]]),
@@ -417,10 +427,10 @@ describe("fixture /api: help", () => {
 			"  /api off --help — disable all API tools",
 			"  /api learn --help — enable all seven tools",
 			"  /api status --help — detailed status (guides, helpers)",
-			"  /api helpers [domain] --help — list local helpers",
-			"  /api secrets [domain [name]] [--delete] --help — list/provision stored secrets (names only)",
-			"  /api verify <domain> [guide] [--force] --help — verify a guide's ops against its live API (stamps verified)",
-			"  /api delete <domain> [guide] --help — delete a guide directory (human-typed recovery gesture)",
+			"  /api helpers [<domain>] --help — list local helpers",
+			"  /api secrets [<domain> [<name>]] --help — list/provision stored secrets (names only)",
+			"  /api verify <domain> [<guide>] --help — verify a guide's ops against its live API (stamps verified)",
+			"  /api delete <domain> [<guide>] --help — delete a guide directory (human-typed recovery gesture)",
 			"  /api oauth --help — provision/inspect/revoke OAuth2 tokens",
 			"  /api bootstrap --help — agent-driven OAuth2 bootstrap (enables learn)",
 		]);
@@ -434,15 +444,13 @@ describe("fixture /api: help", () => {
 			`Usage: /api bootstrap ${bootstrap.usage}`,
 		);
 		expect(helpText(api, "verify")).toBe(
-			[
-				"Usage: /api verify <domain> [guide] [--force]",
-				"",
-				"Flags: --force",
-			].join("\n"),
+			["Usage: /api verify <domain> [<guide>]", "", "Flags: --force"].join(
+				"\n",
+			),
 		);
 		expect(helpText(api, "oauth/init")).toBe(
 			[
-				"Usage: /api oauth init <domain> [flags]",
+				"Usage: /api oauth init <domain>",
 				"",
 				"Interactive (TUI) users get a wizard; headless callers pass flags.",
 				"auth-code completion (headless two-call): re-run with the same",
@@ -451,8 +459,9 @@ describe("fixture /api: help", () => {
 				"Flags: --grant=<value>, --token-url=<value>, --authorize-url=<value>, --client-id=<value>, --client-secret=<value>, --scopes=<value>, --token-endpoint-auth-method=<value>, --redirect-uri=<value>, --authorize-params=<value>, --code=<value>",
 			].join("\n"),
 		);
+		// --delete renders in the Flags: block, not the usage line.
 		expect(usageLine(api, "secrets")).toBe(
-			"Usage: /api secrets [domain [name]] [--delete]",
+			"Usage: /api secrets [<domain> [<name>]]",
 		);
 	});
 });
@@ -588,8 +597,7 @@ const glyphish = defineCommand({
 		{
 			id: "xx",
 			match: { kind: "word-prefix", prefix: "xx" },
-			args: "xx<toolset>",
-			maxPositional: 1,
+			slots: [{ kind: "word", name: "toolset" }],
 		},
 		{
 			id: "xray",
@@ -936,10 +944,10 @@ describe("fixture /api: argument completions with suppliers", () => {
 			"verify bogus --help ",
 		]);
 		expect(verifySlots).toEqual([
-			{ position: 0, words: [], flags: [] },
-			{ position: 0, words: [], flags: [] },
-			{ position: 1, words: ["cookies"], flags: [] },
-			{ position: 1, words: ["bogus"], flags: [] },
+			{ position: 0, words: [], flags: [], name: "domain" },
+			{ position: 0, words: [], flags: [], name: "domain" },
+			{ position: 1, words: ["cookies"], flags: [], name: "guide" },
+			{ position: 1, words: ["bogus"], flags: [], name: "guide" },
 		]);
 		// The oauth sub's fallback owns the plain arm: contested at its own
 		// level, then payload beyond word 0 with the flag tokens verbatim.
@@ -965,9 +973,11 @@ describe("fixture /api: argument completions with suppliers", () => {
 		expect(afterFlag).toContain("oauth d --code=x read ");
 		expect(afterFlag).toContain("oauth d --code=x --code=");
 		expect(plainSlots).toEqual([
+			// The contested position-0 call carries no slot identity; the leaf
+			// call at the second slot carries the declared word slot's name.
 			{ position: 0, words: [], flags: [] },
-			{ position: 1, words: ["d"], flags: [] },
-			{ position: 1, words: ["d"], flags: ["--code=x"] },
+			{ position: 1, words: ["d"], flags: [], name: "grant" },
+			{ position: 1, words: ["d"], flags: ["--code=x"], name: "grant" },
 		]);
 	});
 
@@ -1071,10 +1081,11 @@ describe("fixture /api: argument completions with suppliers", () => {
 			"oauth --status d --redirect-uri=",
 			"oauth --status d --help ",
 		]);
-		// Position 0 is a slot subset of position 1: same flags, no words.
+		// Position 0 is contested (no slot identity); position 1 is the grant
+		// slot, named.
 		expect(plainSlots).toEqual([
 			{ position: 0, words: [], flags: ["--status"] },
-			{ position: 1, words: ["d"], flags: ["--status"] },
+			{ position: 1, words: ["d"], flags: ["--status"], name: "grant" },
 		]);
 		// A selector whose claimer rejects the committed flags is not offered:
 		// committing it would hand the router a dead line.

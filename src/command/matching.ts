@@ -2,7 +2,8 @@
  * The command matching shared by dispatch and completion: how a rule claims
  * the words at its level and whether the claimed rule descends or runs
  * (`settle`), the one run-a-rule verdict both consumers read in the same
- * order (`verdict`: positional judgment, then flag resolution), how carried
+ * order (`verdict`: positional judgment, with flag rejection outranking the
+ * pending state only), how carried
  * flags resolve against a rule (`resolveFlags`), the reserved-word exemption
  * the judge applies (`reservedExempt`), and the offer test the completer
  * reads (`acceptsWord`). The router and the completion walker both read this
@@ -13,8 +14,9 @@
 
 import { addressOf, joinRoute } from "./derive.ts";
 import {
-	isSubjectShaped,
+	choiceSlot,
 	positionalRoom,
+	requiredPrefix,
 	type Command,
 	type Flags,
 	type Group,
@@ -128,16 +130,12 @@ export function settle(
 }
 
 /** The judge's refusal states: `pending` is an error if the line stopped
- * here but live for completion — the user can still type the missing or
- * replacement word — and `dead` states no continuation repairs. One place to
- * widen when a refusal reason is added. */
+ * here but live for completion — the user can still type the missing word —
+ * and `dead` states no continuation repairs. The pending set is `missing`
+ * alone: a choice mismatch is always `dead("enum")` and over-supply always
+ * `dead("arity")`. One place to widen when a refusal reason is added. */
 type Refusal =
-	| {
-			kind: "pending";
-			args: string[];
-			reason: "arity" | "enum";
-			slot: string | undefined;
-	  }
+	| { kind: "pending"; args: string[]; reason: "missing" }
 	| {
 			kind: "dead";
 			reason: "empty-subject" | "arity" | "enum" | "reserved";
@@ -148,31 +146,15 @@ type Refusal =
  * `verdict` wraps with flag resolution. */
 type Judgment = Refusal | { kind: "run"; args: string[] };
 
-/** The payload index the `then` branch validates as the enum word — unlike
- * the settled slot index (`spec.ts`'s `slotIndex`), where the enum finally
- * sits in `args`, this moves as words commit, so at a partial payload the
- * final word is still the repairable enum mismatch. Undefined without a
- * `then` slot. */
-function enumWordIndex(
-	rule: Rule,
-	payload: readonly string[],
-): number | undefined {
-	if (rule.then === undefined) return undefined;
-	return isSubjectShaped(rule) ? 1 : payload.length - 1;
-}
-
-/** Whether the payload word at `index` is exempt from the reserved-word
+/** Whether the args word at `index` is exempt from the reserved-word
  * refusal — the two structural exemptions the judge applies: a word-prefix
- * rule's glyph-prefixed subject (the token claims its prefix rule, so it
- * can never be mistaken for a bare spec word) and the word the `then`
- * branch validates as the slot (declared grammar, not supplier data). */
-function reservedExempt(
-	rule: Rule,
-	payload: readonly string[],
-	index: number,
-): boolean {
+ * rule's stripped first word (the glyph claims the rule, so it can never be
+ * mistaken for a bare spec word) and the word at the choice slot's index
+ * (declared grammar, not supplier data). Static in the args: a committed
+ * word cannot demote another into or out of exemption. */
+function reservedExempt(rule: Rule, index: number): boolean {
 	if (rule.match.kind === "word-prefix" && index === 0) return true;
-	return enumWordIndex(rule, payload) === index;
+	return choiceSlot(rule)?.index === index;
 }
 
 function judge(
@@ -180,9 +162,9 @@ function judge(
 	payload: string[],
 	reserved: ReadonlySet<string>,
 ): Judgment {
-	const maxPositional = positionalRoom(rule);
-	// A word-prefix rule's stripped word is its subject: the first payload
-	// word, which handlers receive and maxPositional counts.
+	const room = positionalRoom(rule);
+	// A word-prefix rule's stripped word is its first args entry: what the
+	// handler receives and what the slot list fills.
 	const subject =
 		rule.match.kind === "word-prefix"
 			? (payload[0] ?? "").slice(rule.match.prefix.length)
@@ -190,43 +172,53 @@ function judge(
 	if (subject === "") {
 		return { kind: "dead", reason: "empty-subject", slot: undefined };
 	}
-	if (payload.length > maxPositional) {
+	if (payload.length > room) {
 		return { kind: "dead", reason: "arity", slot: undefined };
 	}
+	// One index space from here on: every judgment below reads args, and a
+	// word-prefix rule's stripped word is args[0], so slot indexes are args
+	// indexes without a payload caveat.
 	const args =
 		subject === undefined
-			? payload.slice(0, maxPositional)
-			: [subject, ...payload.slice(1, maxPositional)];
-	const subjectShaped = isSubjectShaped(rule);
+			? payload.slice(0, room)
+			: [subject, ...payload.slice(1, room)];
 	// A reserved word captured in a supplier slot is always dead — never
-	// pending, nothing repairs it. The glyph subject and the word the enum
-	// branch validates are grammar, not data: `reservedExempt`'s exemptions.
-	for (const [index, word] of payload.entries()) {
-		if (!reservedExempt(rule, payload, index) && reserved.has(word)) {
+	// pending, nothing repairs it. The stripped subject and the choice slot's
+	// word are grammar, not data: `reservedExempt`'s static exemptions. The
+	// scan precedes the required-prefix minimum, so a reserved word in an
+	// earlier slot outranks a missing one.
+	for (const [index, word] of args.entries()) {
+		if (!reservedExempt(rule, index) && reserved.has(word)) {
 			return { kind: "dead", reason: "reserved", slot: undefined };
 		}
 	}
-	if (rule.then === undefined) {
+	// The required prefix is the args minimum: an unfilled required slot
+	// stays repairable while the line may continue — pending, not dead.
+	if (args.length < requiredPrefix(rule)) {
+		return { kind: "pending", args, reason: "missing" };
+	}
+	// The choice slot's word, once present, must be one of the options; a
+	// mismatch is dead — no continuation repairs a committed wrong verb. An
+	// optional choice the line has not reached yet is absent, not wrong.
+	const choice = choiceSlot(rule);
+	if (choice === undefined) {
 		return { kind: "run", args };
 	}
-	const missingSlot = args.length === 0 || (subjectShaped && args.length === 1);
-	if (missingSlot) {
-		return rule.then.optional
-			? { kind: "run", args }
-			: { kind: "pending", args, reason: "arity", slot: undefined };
+	const word = args[choice.index];
+	if (word === undefined) {
+		return { kind: "run", args };
 	}
-	const slot = subjectShaped ? args[1] : args.at(-1);
-	if (slot === undefined || !rule.then.enum.includes(slot)) {
-		return !subjectShaped && payload.length < maxPositional
-			? { kind: "pending", args, reason: "enum", slot }
-			: { kind: "dead", reason: "enum", slot };
+	if (!choice.slot.options.includes(word)) {
+		return { kind: "dead", reason: "enum", slot: word };
 	}
 	return { kind: "run", args };
 }
 
 /** The verdict for a claimed rule and its input, consumed by the router and
- * the completer in the order both apply it: the positional judgment first —
- * a refusal answers before flags — then the carried flags resolve. Beyond
+ * the completer in the order both apply it: the positional judgment first,
+ * with flag rejection outranking only the repairable pending state — a line
+ * missing a required slot still cannot be repaired past a committed bad
+ * token — while a committed positional refusal answers before flags. Beyond
  * `Refusal`'s arms, flag rejection is a `dead` with reason `"flags"`, and a
  * run carries the resolved `flags`. */
 type Verdict =
@@ -245,11 +237,12 @@ export function verdict(
 	reserved: ReadonlySet<string>,
 ): Verdict {
 	const judged = judge(rule, payload, reserved);
-	if (judged.kind !== "run") return judged;
+	if (judged.kind === "dead") return judged;
 	const resolved = resolveFlags(rule, flagTokens);
 	if (!resolved.ok) {
 		return { kind: "dead", reason: "flags", resolution: resolved };
 	}
+	if (judged.kind === "pending") return judged;
 	return { kind: "run", args: judged.args, flags: resolved.flags };
 }
 
@@ -290,22 +283,18 @@ export function flagAcceptors(group: Group, token: string): Rule[] {
 	);
 }
 
-/** Whether the judge accepts `word` as the payload's next word at this rule
- * — the completer's offer test, so a candidate is offered iff the router
- * takes it. Committing `word` can demote an already-committed word out of
- * its exemption (the trailing slot moves as words commit), so the test
- * covers the whole post-commit payload: every reserved word in it must sit
- * at one of `reservedExempt`'s structural exemptions. */
+/** Whether the judge accepts `word` as the rule's next args word — the
+ * completer's offer test, so a candidate is offered iff the router takes
+ * it. The exemptions are static in the args position, so only the offered
+ * word's own slot is judged: a reserved word is accepted exactly where
+ * `reservedExempt` grants it. */
 export function acceptsWord(
 	rule: Rule,
 	committed: readonly string[],
 	word: string,
 	reserved: ReadonlySet<string>,
 ): boolean {
-	const payload = [...committed, word];
-	return payload.every(
-		(w, i) => !reserved.has(w) || reservedExempt(rule, payload, i),
-	);
+	return !reserved.has(word) || reservedExempt(rule, committed.length);
 }
 
 /** How a rule's carried flags resolve: the collected map, or a structural

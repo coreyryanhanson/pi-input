@@ -16,8 +16,9 @@ interface ResolvedPath {
 	/** Typed address of the path ("web cookies remove") — what a user types
 	 * to select it. */
 	address: string;
-	/** The grammar form: the address plus the leaf rule's `args` and declared
-	 * freeform tail, or the level's `usage` for a group path. */
+	/** The grammar form: the address plus the leaf rule's derived slot
+	 * grammar and declared freeform tail, or the freeform tail, or the
+	 * level's `usage` for a group path. */
 	form: string;
 }
 
@@ -88,7 +89,7 @@ function menuLinesAt(group: Group, address: string): string[] {
 /** The per-family block (`/web cookies --help`): usage line, one menu line
  * per rule that declares a `summary`, and the level's `notes`. When `path`
  * (the route form, `cookies/remove`; omitted for the root) resolves to a leaf
- * rule, renders that rule's block instead: its `args` grammar, flags and
+ * rule, renders that rule's block instead: its slot grammar, flags and
  * `details`. */
 export function helpText(command: Command, path?: string): string {
 	const { level, address, form, rule } = resolve(command, path);

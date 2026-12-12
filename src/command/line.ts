@@ -10,7 +10,7 @@ import type { SpanToken, ScanTail } from "./parse.ts";
 /** The shared `--`/`--help` classification of a token run: a bare `--help`
  * token is a help request, any other `--`-prefixed token is a flag, and the
  * rest are words. The router and the completion walker both read it. */
-export function classifyTokens(tokens: readonly string[]): {
+function classifyTokens(tokens: readonly string[]): {
 	words: string[];
 	flagTokens: string[];
 	help: boolean;
@@ -37,10 +37,7 @@ export function classifyTokens(tokens: readonly string[]): {
  * `""`. In-progress text passes `scan(prefix).committed`: the token under
  * the cursor is excluded, so an uncommitted `--` there is still a flag
  * token being typed and the popup keeps offering flags. */
-export function separatorIndex(
-	tokens: readonly SpanToken[],
-	tail: ScanTail,
-): number {
+function separatorIndex(tokens: readonly SpanToken[], tail: ScanTail): number {
 	const bound =
 		tail.kind === "partial" && tail.quote !== null ? tail.start : Infinity;
 	return tokens.findIndex((token) => token.text === "--" && token.end <= bound);

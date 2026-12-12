@@ -98,7 +98,11 @@ const web = defineCommand({
 			match: { kind: "words", word: "cookies" },
 			sub: cookies
 		},
-		{ id: "unknown", match: { kind: "fallback" }, maxPositional: 1 }
+		{
+			id: "unknown",
+			match: { kind: "fallback" },
+			slots: [{ kind: "word", name: "verb" }]
+		}
 	]
 });
 
@@ -108,19 +112,23 @@ type WebPath = import("pi-input/command").CommandPaths<typeof web>;
 
 ### Match kinds
 
-- `words` — the only verb matcher: the selector word must match exactly, and up
-  to `maxPositional` (default 0) further words become the payload. Rules are
-  evaluated in order; first match wins; a matched rule owns the outcome, so a
-  failing words rule never falls through to a later `fallback`.
+- `words` — the only verb matcher: the selector word must match exactly, and the
+  words after it bind to the rule's declared `slots` (below; default none).
+  Rules are evaluated in order; first match wins; a matched rule owns the
+  outcome, so a failing words rule never falls through to a later `fallback`.
 - `word-prefix` — the next word starts with `prefix` (`+paint`). The prefix is
-  stripped once and the stripped word is the rule's subject (`args[0]`), which
-  `maxPositional` counts — so a prefix rule needs `maxPositional` ≥ 1. A token
-  that is only the prefix is refused as an empty subject. Prefix-shaped tokens
-  in payload position stay handler-owned data.
+  stripped once and the stripped word is slot 0's value, joined into the payload
+  — so a prefix rule declares slot 0 as a required `word` slot, with any further
+  slots after it. A token that is only the prefix is refused as an empty
+  subject. Prefix-shaped tokens in payload position stay handler-owned data.
 - `fallback` — matches whatever remains at its level (after ≥1 word); declared
-  last, it is the declared unknown-input arm (the menu-echo idiom). With no
-  fallback, unmatched words are the unknown-input error; flags present at that
-  level are diagnosed first, as the unknown-flag error.
+  last, it is the declared unknown-input arm (the menu-echo idiom). Its slots
+  bind positionally from the level's first token, so the first slot cannot be a
+  `choice`: that token is claim territory (a sibling prefix or selector takes it
+  first) and the completer offers the position through the supplier map alone —
+  declare the verbs as words rules instead. With no fallback, unmatched words
+  are the unknown-input error; flags present at that level are diagnosed first,
+  as the unknown-flag error.
 - `bare` — matches only when no words remain at its level; carries the home
   behavior (live status + menu, or a sub's list alias). Where no `bare` rule is
   declared, the menu renders instead.
@@ -130,30 +138,56 @@ type WebPath = import("pi-input/command").CommandPaths<typeof web>;
 Any token starting with `--` is a flag, never a positional or payload. Flags may
 appear anywhere; they are skipped while matching and resolve exactly once
 against the rule that runs — the deepest match, never an intermediate
-sub-carrying rule. A bare `--help` token renders the deepest matched help block
-and stops, before flag resolution or arity checks. Declared bool flags map to
-`true`; declared value flags require `--name=value` (a bare `--name` is a
-missing-value error, `--name=` an empty-value error); any other `--` token is an
-unknown-flag error. Quote stripping is lexical, so `"--x"` is the same flag
-token as `--x`; a value containing a space must quote the whole flag token
-(`"--code=a b"` — `--code="a b"` yields the value `"a` plus a stray `b"`).
-`--`-shaped payloads — realistically file paths — are addressed with the
-`./name` convention or an absolute path, neither of which starts with `--`.
+sub-carrying rule. Flag rejection outranks only the repairable `missing` refusal
+— an incomplete line with an unknown flag answers the flag — while a committed
+positional refusal (`enum`, `arity`, `reserved`) answers first. A bare `--help`
+token renders the deepest matched help block and stops, before flag resolution
+or arity checks. Declared bool flags map to `true`; declared value flags require
+`--name=value` (a bare `--name` is a missing-value error, `--name=` an
+empty-value error); any other `--` token is an unknown-flag error. Quote
+stripping is lexical, so `"--x"` is the same flag token as `--x`; a value
+containing a space must quote the whole flag token (`"--code=a b"` —
+`--code="a b"` yields the value `"a` plus a stray `b"`). `--`-shaped payloads —
+realistically file paths — are addressed with the `./name` convention or an
+absolute path, neither of which starts with `--`.
 
-### Closed verb slots (`then`)
+### Slots
 
-A rule that takes payload words may declare `then: { enum, optional? }` — a
-closed verb slot validated after the payload. Without `subject`, the enum word
-is the trailing payload word (`install [chromium|firefox]`); with
-`subject: true`, the first payload word is a free-form subject and the enum word
-follows it (`<group> [on|off]`). A word-prefix rule is subject-shaped without
-the flag — its stripped word is the subject — so a subject-shaped rule's `then`
-slot takes exactly the subject and the enum word (`maxPositional: 2`); a
-trailing-slot rule keeps the words before the enum free. With `optional: true`,
-zero payload runs with `args: []` and subject-only input runs with the subject
-alone; a required slot refuses under-arity input. Refusals are structural: the
-error quotes the rule's own `args` grammar plus the standard pointer. Semantic
-validation (names against live state) stays in handlers.
+A rule that takes payload words declares `slots` — the positional payload
+grammar, one slot per payload word in binding order. Two slot kinds:
+
+- `{ kind: "word", name }` — one free-form word. Required unless
+  `optional: true`; the handler receives it in `args` at the slot's index.
+- `{ kind: "choice", options }` — a closed verb set: the word must be one of
+  `options`. Required unless `optional: true`; at most one per rule, and always
+  the last slot — absence is only expressible at the end of input, so an
+  optional choice anywhere but last is unrepresentable. A line ending before an
+  optional choice runs with the earlier slots' words alone.
+
+Required slots form a prefix: once a slot declares `optional: true`, every later
+slot of that rule must be optional too — binding is positional, so a required
+slot behind an optional one could only fill when the optional one did. The
+router refuses a line that leaves a required slot unfilled with the `missing`
+error, quoting the rule's grammar plus the standard pointer — requiredness is
+the router's, not the handler's prose.
+
+The help grammar derives from the slot list: `<name>` / `[<name>]` for word
+slots, `<a | b>` / `[a | b]` for choice slots. Declared flags never enter the
+grammar — they render in the `Flags:` block — so the derived text states exactly
+what routing accepts. A word slot may declare `requires: N` to nest inside the
+preceding optional's brackets:
+`[{ kind: "word", name: "domain", optional: true }, { kind: "word", name: "name", optional: true, requires: 1 }]`
+renders `[<domain> [<name>]]`. The chain must be coherent — each nested slot one
+bracket level deeper than the one before, running to the end of the slot list —
+and it is render only: binding is positional, so a slot fills only after every
+earlier slot anyway. A `word-prefix` rule's slot 0 glues to the glyph:
+`slots: [{ kind: "word", name: "toolset" }]` renders `+<toolset>`.
+
+A committed word that is not a choice option dies as `enum` — no continuation
+repairs it. The reserved-word refusal reads the slots statically: a word-prefix
+rule's glyph slot and the choice slot's index are grammar, not supplier data, so
+a reserved word there is accepted, and one in an earlier word slot is refused.
+Semantic validation (names against live state) stays in handlers.
 
 ### Freeform tail
 
@@ -176,8 +210,8 @@ in the handler's own vocabulary (narrow `text ?? ""` and refuse). The field is
 admissible on `words`, `word-prefix`, `fallback` and `bare` rules — a `bare`
 rule declaring it is what makes the sole-word shape (`/note -- body`) reachable
 — and a rule carrying a `sub` rejects the field at declaration. Because the tail
-begins where `--` says, composition is structural: `maxPositional`, `subject`
-and a `then` slot judge the pre-separator payload only.
+begins where `--` says, composition is structural: the declared slots judge the
+pre-separator payload only.
 
 The separator is exclusive: a `--` token — a quoted `"--"` counts, the tokenizer
 strips quotes — commits the line to a freeform claim, so on a command where no
@@ -226,7 +260,7 @@ the matched level's route-form `path` (`""` at the command root), so an
 overriding caller re-renders the right block with `helpText(command, r.path)`.
 
 Error routes carry a structural `reason` (`unknown-flag`, `unclaimed-tail`,
-`missing-value`, `empty-value`, `arity`, `enum`, `empty-subject`,
+`missing-value`, `empty-value`, `missing`, `arity`, `enum`, `empty-subject`,
 `unknown-input`, `reserved`), the route-form `path` of the rejecting site — the
 rule's (`cookies/remove`) when a rule rejected the line, the level's (`""` at
 the command root) when none claimed it — the rejecting rule's grammar `form`
@@ -245,22 +279,26 @@ accepting sibling list — is rendered into the default message only; an overrid
 that wants it re-derives it from the spec. The `reserved` refusal renders the
 same default sentence as `unknown-input` — the router cannot know the user's
 intent, so the distinction lives in the reason alone, and a caller wanting
-specific wording branches on it. The invariant behind it: a spec word captured
-in an unprefixed supplier slot — a positional capture — is refused before any
-handler runs; the enum slot, a prefixed subject slot, and a declared freeform
-tail are the only spec-word positions payload data may occupy. `reserved` fires
-only where a rule claims the input — a level with no fallback reports
-`unknown-input` for a spec word, so wording keyed on `reason` misses those
-lines. The router matches exactly against `reservedLiterals` of the command root
-— case-strict, the same policy as verb matching; a caller wanting a wider
-exclusion owns it in its write gate.
+specific wording branches on it. `missing` — an unfilled required slot — renders
+the form-expectation sentence (`Expected /…`), while the over-supply `arity`
+refusal renders the too-many-arguments sentence: wording overridden per reason
+never labels a missing word "too many arguments". The invariant behind it: a
+spec word captured in an unprefixed supplier slot — a positional capture — is
+refused before any handler runs; the choice slot's index, a word-prefix rule's
+glyph slot, and a declared freeform tail are the only spec-word positions
+payload data may occupy. `reserved` fires only where a rule claims the input — a
+level with no fallback reports `unknown-input` for a spec word, so wording keyed
+on `reason` misses those lines. The router matches exactly against
+`reservedLiterals` of the command root — case-strict, the same policy as verb
+matching; a caller wanting a wider exclusion owns it in its write gate.
 
 ### Help renderers
 
 All read the same spec, so help cannot drift from dispatch:
 
-- `helpText(command, path?)` — the per-family block, or a leaf rule's block
-  (`args` grammar, flags, `details`) when the path resolves to a rule.
+- `helpText(command, path?)` — the per-family block, or a leaf rule's block (the
+  rule's slot-derived grammar, flags, `details`) when the path resolves to a
+  rule.
 - `usageLine(command, path?)` — `usageLine(web, "cookies/remove")` →
   `"Usage: /web cookies remove <name>"`.
 - `menuLines(command)` — one line per top-level rule that declares a `summary`,
@@ -271,10 +309,10 @@ All read the same spec, so help cannot drift from dispatch:
 - `describeCommand(command)` — the `registerCommand` description, derived from
   the spec's grammar. Named to avoid the test-runner `describe` global.
 - `reservedLiterals(command)` — the reserved literals derived from the command's
-  tree: every declared `word` plus every `then` enum value, at every level (the
-  root and all nested `sub`s), for data-creation-time validation. Reservation is
-  tree-scoped — takes the command for the full vocabulary the router enforces
-  against.
+  tree: every declared `word` plus every choice slot's options, at every level
+  (the root and all nested `sub`s), for data-creation-time validation.
+  Reservation is tree-scoped — takes the command for the full vocabulary the
+  router enforces against.
 
 Renderer paths are the route path: rule ids `/`-joined without the command name
 (`cookies/remove`), omitted for the root — the same form `Route.path` and
@@ -284,8 +322,7 @@ entries, error sentences and pointers — derives from the typed match (the
 declared `word`, the prefix glyph), never from the rule id: bare and fallback
 rules render as their level's address, so any text the engine renders routes
 back when typed. Rule ids stay internal identity (handler keys, route paths) and
-need not be typeable. Note for lint setups: the spec field `then` can trip
-`no-thenable` lints — disable that rule for files that declare specs.
+need not be typeable.
 
 ## Command argument completions
 
@@ -321,7 +358,7 @@ legal continuations:
 - Branch selectors at a contested first position — the level's first word, where
   no rule owns the position yet — plus a `word-prefix` glyph while it is still
   being typed.
-- The `then` enum at the closed verb slot.
+- The choice slot's options at the choice slot's index.
 - The owning rule's declared flags at any position (`--name` for bools,
   `--name=` for value flags), never an ancestor's; consumed flags are
   re-offered, since re-setting a flag is accepted.
@@ -333,13 +370,13 @@ legal continuations:
   under the cursor and completes as one.
 
 A candidate is offered only when committing it keeps the line routable — or
-leaves it under its payload room, an arity error the next words repair — so the
-popup never offers a line the router can never accept. At a dead prefix
-(over-arity, an unrepairable enum mismatch, an empty subject, a committed flag
-the rule rejects) nothing is offered but `--help`; a line whose payload room is
-full offers no next word but keeps its flags. A candidate containing whitespace
-is emitted quoted and closed before the trailing space; an unterminated-quote
-tail is completed by closing the quote first.
+leaves it under its payload room, an unfilled required slot the next words
+repair — so the popup never offers a line the router can never accept. At a dead
+prefix (over-arity, an unrepairable enum mismatch, an empty subject, a committed
+flag the rule rejects) nothing is offered but `--help`; a line whose payload
+room is full offers no next word but keeps its flags. A candidate containing
+whitespace is emitted quoted and closed before the trailing space; an
+unterminated-quote tail is completed by closing the quote first.
 
 ### Suppliers
 
@@ -359,10 +396,13 @@ const suppliers = {
 ```
 
 - `position` is the 0-based free-payload index the partial word fills (0 =
-  subject); `words` lists the payload words already committed at this rule,
-  exactly as the handler will receive them as `args`; `flags` lists the raw flag
-  tokens seen so far, verbatim as typed — not resolved against a leaf, because
-  at a contested position no leaf owns them yet.
+  subject); `name` is the declared word slot's name when the filled position
+  reads one (`"domain"`, `"guide"`) — slot identity for a supplier that keys a
+  later slot's candidates on an earlier one; only word slots carry names.
+  `words` lists the payload words already committed at this rule, exactly as the
+  handler will receive them as `args`; `flags` lists the raw flag tokens seen so
+  far, verbatim as typed — not resolved against a leaf, because at a contested
+  position no leaf owns them yet.
 - `partial` is the token text under the cursor with any opening quote stripped
   and in-quote escapes unescaped (`"coo` → `coo`); under a `word-prefix` rule
   the glyph is stripped too, for that rule's supplier alone. Value assembly
@@ -379,11 +419,11 @@ const suppliers = {
   grammar has no other escape (see the Tokenizer grammar section), so the value
   would corrupt on submit; unquoted, a trailing backslash is literal data and is
   kept. The exempt slots keep them: a prefixed subject slot (the glyph claiming
-  the rule) and a trailing `then` slot's free positions (the committed word is
-  the one the enum branch validates), so the popup offers exactly what the
-  router accepts. Order safest-first: pi accepts the highlighted item, and for
-  completions that is the list's first entry, so the first candidate is one
-  keystroke from invocation — never destructive-first.
+  the rule) and the choice slot's index (the committed verb is declared
+  grammar), so the popup offers exactly what the router accepts. Order
+  safest-first: pi accepts the highlighted item, and for completions that is the
+  list's first entry, so the first candidate is one keystroke from invocation —
+  never destructive-first.
 - Suppliers run per keystroke; pi serializes completion requests and passes no
   abort signal, so stick to cheap, cached reads — memory or a cached disk read,
   the vocabulary owner's call. A throwing supplier counts as no candidates, and

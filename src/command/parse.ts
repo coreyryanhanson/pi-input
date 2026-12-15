@@ -7,7 +7,7 @@
  * `parseCommandArgs(raw)`
  * (`pi/packages/coding-agent/src/core/prompt-templates.ts`) for every input.
  * pi itself is not a dependency and its exports map blocks deep imports, so
- * parity is pinned in CI by the frozen port of pi's tokenizer and the
+ * parity is pinned by the frozen port of pi's tokenizer and the
  * generated corpus in `__tests__/parse.test.ts`.
  *
  * `scan` is the same lexer with spans and tail state: the completion walker

@@ -16,6 +16,9 @@
 		"exactOptionalPropertyTypes": true,
 		"isolatedModules": true,
 		"noUncheckedSideEffectImports": true,
+		"noImplicitReturns": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
 		"moduleDetection": "force"
 	},
 	"include": ["src/**/*.ts", "__tests__/**/*.ts"],

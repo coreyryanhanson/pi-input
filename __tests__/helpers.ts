@@ -12,8 +12,8 @@ import {
 	type Route,
 } from "../src/command/index.ts";
 import { scan } from "../src/command/parse.ts";
-import { joinAddr } from "../src/command/derive.ts";
-import { requiredPrefix } from "../src/command/spec.ts";
+import { joinParts } from "../src/command/derive.ts";
+import { choicesOf, flagsOf, requiredPrefix } from "../src/command/spec.ts";
 import { expect } from "vitest";
 
 /** The completed lines one callback call yields; null flattens to []. */
@@ -25,19 +25,23 @@ export async function valuesOf(
 	return items === null ? [] : items.map((item) => item.value);
 }
 
-/** Asserts one matrix row: exact values, or null. */
+/** Asserts one matrix row: exact values, or a shut popup (null). An empty
+ *  `expected` asserts a non-null empty array — the emit layer never returns
+ *  one, so "no offers" is spelled null. */
 export async function expectRow(
 	complete: (prefix: string) => Promise<AutocompleteItem[] | null>,
 	prefix: string,
 	expected: readonly string[] | null,
 ): Promise<void> {
+	const items = await complete(prefix);
 	if (expected === null) {
-		expect(await complete(prefix), JSON.stringify(prefix)).toBeNull();
+		expect(items, JSON.stringify(prefix)).toBeNull();
 		return;
 	}
-	expect(await valuesOf(complete, prefix), JSON.stringify(prefix)).toEqual([
-		...expected,
-	]);
+	expect(
+		items === null ? [] : items.map((item) => item.value),
+		JSON.stringify(prefix),
+	).toEqual([...expected]);
 }
 
 /** Narrow a route to one arm, throwing with the whole route on any other
@@ -108,9 +112,10 @@ function livenessVerdict(command: Command, line: string): string | null {
 	return "over-arity";
 }
 
-/** The word-prefix glyphs of a spec, every typed prefix of each: states a
- * whole-word walk from the empty prefix cannot reach, because a glyph
- * candidate never ends in a space — yet a real user types into them. */
+/** The word-prefix glyphs and a match choice's glyphs, every typed prefix of
+ * each: states a whole-word walk from the empty prefix cannot reach, because
+ * a glyph candidate never ends in a space — yet a real user types into
+ * them. */
 function glyphSeeds(group: Group): string[] {
 	const seeds = new Set<string>();
 	const walk = (level: Group): void => {
@@ -118,6 +123,14 @@ function glyphSeeds(group: Group): string[] {
 			if (rule.match.kind === "word-prefix") {
 				const glyph = rule.match.prefix;
 				for (let i = 1; i <= glyph.length; i++) seeds.add(glyph.slice(0, i));
+			}
+			for (const { slot } of choicesOf(rule)) {
+				for (const option of slot.options) {
+					if (option.kind !== "glyph") continue;
+					for (let i = 1; i <= option.glyph.length; i++) {
+						seeds.add(option.glyph.slice(0, i));
+					}
+				}
 			}
 			if (rule.sub) walk(rule.sub);
 		}
@@ -137,10 +150,11 @@ function flagSeeds(command: Command): string[] {
 	const walk = (group: Group, address: string): void => {
 		for (const rule of group.rules) {
 			if (rule.flags !== undefined) {
-				const tokens = [
-					...(rule.flags.known ?? []).map((name) => `--${name}`),
-					...(rule.flags.values ?? []).map((name) => `--${name}=`),
-				];
+				const tokens = rule.flags.flatMap((entry) =>
+					flagsOf(entry).map((flag) =>
+						flag.kind === "bool" ? `--${flag.name}` : `--${flag.name}=`,
+					),
+				);
 				for (const token of tokens) {
 					seeds.add(address === "" ? `${token} ` : `${address} ${token} `);
 				}
@@ -149,7 +163,7 @@ function flagSeeds(command: Command): string[] {
 				// A `sub` recurses only under a words match (validated), so the
 				// selector head is the match's word.
 				const word = rule.match.kind === "words" ? rule.match.word : "";
-				walk(rule.sub, joinAddr(address, word));
+				walk(rule.sub, joinParts(address, word));
 			}
 		}
 	};

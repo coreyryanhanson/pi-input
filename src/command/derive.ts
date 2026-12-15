@@ -1,28 +1,34 @@
 /**
  * Spec-derived text: the typed address, grammar form and route path every
- * renderer and the router compose through, plus the reserved-literal
- * vocabulary. All derive from the spec, so no rendered string can diverge
- * from what routing accepts.
+ * renderer and the router compose through, and the level's derived usage
+ * line. All derive from the spec, so no rendered
+ * string can diverge from what routing accepts.
  */
 
-import type { Command, Group, Rule, Slot } from "./spec.ts";
+import {
+	slotsOf,
+	type ChoiceOption,
+	type Group,
+	type Rule,
+	type Slot,
+} from "./spec.ts";
 
-/** Joins a parent route path with a rule id (`""` + `home` → `home`,
- * `cookies` + `import` → `cookies/import`). */
-export function joinRoute(prefix: string, id: string): string {
-	return prefix === "" ? id : `${prefix}/${id}`;
-}
-
-/** Joins a typed address with a rule's selector word, skipping empty ones. */
-export function joinAddr(addr: string, head: string): string {
-	return head === "" ? addr : `${addr} ${head}`;
+/** The identity triple every default sentence names: the typed address the
+ * message points at, the route path and grammar form the route carries.
+ * Derived once per rejecting site, so the three cannot disagree. */
+export interface Site {
+	address: string;
+	path: string;
+	form: string;
 }
 
 /** The words that select a rule at its level: the declared `word`, the
- * prefix glyph, or nothing at all — bare and fallback rules are selected by
- * the absence of input. Rule ids are internal identity (handler keys, route
- * paths) and need not be typeable, so user-facing text derives from the
- * match, never from the id. */
+ * prefix glyph, or the level's address alone — a bare rule is selected by
+ * the line stopping at its level, a fallback by no word rule claiming, and
+ * a choice by its token, which renders in the grammar, not the address.
+ * Rule ids are internal identity (handler keys, route paths) and need not
+ * be typeable, so user-facing text derives from the match, never from the
+ * id. */
 export function addressOf(rule: Rule, levelAddr: string): string {
 	switch (rule.match.kind) {
 		case "words":
@@ -34,13 +40,24 @@ export function addressOf(rule: Rule, levelAddr: string): string {
 	}
 }
 
+/** One option's grammar text inside the choice token: the fixed word bare,
+ * the free placeholder bracketed, the glyph option's placeholder bracketed
+ * and glued to its glyph, which leads the token (`+<toolset>`). */
+function renderOption(option: ChoiceOption): string {
+	if (option.kind === "fixed") return option.word;
+	if (option.kind === "free") return `<${option.name}>`;
+	return `${option.glyph}<${option.name}>`;
+}
+
 /** Renders one slot as its grammar token — declared requiredness only, no
- * positional heuristics: `<name>` / `[<name>]`, `<a | b>` / `[a | b]`. */
+ * positional heuristics: `<name>` / `[<name>]`, and a choice as one token
+ * naming every option joined by a spaced pipe in declared order
+ * (`<all | <group> | +<toolset>>`). */
 function renderSlot(slot: Slot): string {
 	if (slot.kind === "word") {
 		return slot.optional === true ? `[<${slot.name}>]` : `<${slot.name}>`;
 	}
-	const options = slot.options.join(" | ");
+	const options = slot.options.map(renderOption).join(" | ");
 	return slot.optional === true ? `[${options}]` : `<${options}>`;
 }
 
@@ -54,7 +71,7 @@ function renderSlot(slot: Slot): string {
  * accepts. */
 function grammarOf(rule: Rule): string {
 	const rendered: string[] = [];
-	for (const slot of rule.slots ?? []) {
+	for (const slot of slotsOf(rule)) {
 		const token = renderSlot(slot);
 		const prev = rendered.at(-1);
 		if (
@@ -87,64 +104,77 @@ function grammarOf(rule: Rule): string {
 	return rendered.join(" ");
 }
 
-/** The rule's bare grammar form at its level: the typed address plus the
- * slot list's derived grammar — without the freeform-tail suffix.
- * `menuLines` composes it with a trailing `--help`, which sits where the tail
- * would go. A word-prefix rule's grammar begins with the prefix glyph
- * (`+<toolset>`), so it replaces the bare prefix of the address. */
-export function bareFormOf(rule: Rule, levelAddr: string): string {
-	const grammar = grammarOf(rule);
-	const address = addressOf(rule, levelAddr);
-	if (grammar === "") return address;
-	if (rule.match.kind === "word-prefix") {
-		// The grammar begins with the prefix glyph, which the address already
-		// ends in: replace it rather than append, so slot 0 renders glued to
-		// the glyph (`+<toolset>`, no space).
-		return `${address.slice(0, -rule.match.prefix.length)}${grammar}`;
-	}
-	return `${address} ${grammar}`;
+/** The rule's own grammar, without the level's address: a words rule's
+ * selector word, then the slot grammar. A word-prefix rule's grammar begins
+ * with the glyph itself (`+<toolset>`), so it stands alone and the address's
+ * copy of the glyph is not repeated. */
+function selectorAndGrammarOf(rule: Rule): string {
+	const head = rule.match.kind === "words" ? rule.match.word : "";
+	return joinParts(head, grammarOf(rule));
+}
+
+/** Space-joins the non-empty parts, so an absent selector or tail leaves no
+ * separator behind. */
+export function joinParts(...parts: string[]): string {
+	return parts.filter((part) => part !== "").join(" ");
+}
+
+/** The rule's bare grammar form at its level: the typed address plus
+ * `selectorAndGrammarOf` — without the freeform-tail suffix; `formOf`
+ * composes the declared tail onto it. */
+function bareFormOf(rule: Rule, levelAddr: string): string {
+	return joinParts(levelAddr, selectorAndGrammarOf(rule));
+}
+
+/** The declared freeform tail's grammar token: `[-- <label>]`, the spec
+ * default `[-- <free text>]` when the label is omitted, `""` when the rule
+ * declares no tail. Every render site that shows the tail composes through
+ * here, so the label's default cannot diverge between them. */
+function freeformTailOf(rule: Rule): string {
+	if (rule.freeform === undefined) return "";
+	return `[-- ${rule.freeform.label ?? "<free text>"}]`;
 }
 
 /** The rule's full grammar form at its level: the bare form plus the declared
- * freeform-tail suffix (` [-- <message>]`) when the rule declares the field.
- * Every grammar render site composes through here, so a rendered form cannot
- * silently omit declared grammar. */
+ * freeform tail when the rule declares the field. Every grammar render site
+ * composes through here, so a rendered form cannot silently omit declared
+ * grammar. */
 export function formOf(rule: Rule, levelAddr: string): string {
-	const suffix =
-		rule.freeform === undefined ? "" : ` [-- ${rule.freeform.label}]`;
-	return `${bareFormOf(rule, levelAddr)}${suffix}`;
+	return joinParts(bareFormOf(rule, levelAddr), freeformTailOf(rule));
 }
 
-/** The reserved literals of the passed command tree: every declared `word`
- * plus every choice slot's options, at every level — the root and all nested
- * `sub`s, deduplicated. A `bare` rule contributes nothing — only literals the
- * router matches against are reserved, so a literal declared
- * before a fallback shadows data of the same name. Takes the command root —
- * a nested group would derive a partial vocabulary and under-refuse. The
- * router refuses a reserved word captured in a positional slot against this
- * full vocabulary; your write gate owns creation-time exclusion beyond it.
- *
- * Memoized per command root: the router calls this per routed line and the
- * completion walker once per registration, and both read the same immutable
- * spec — one walk serves both lifetimes. */
-const reservedCache = new WeakMap<Command, ReadonlySet<string>>();
+/** One rule's contribution to its level's derived usage line — the rule's own
+ * form with the level's address left off, which the line's composer supplies
+ * once. A rule carrying a family contributes its selector plus the
+ * `<subcommand>` placeholder instead: the children stay in the family's own
+ * line, so no rule is counted twice. */
+function lineEntryOf(rule: Rule): string {
+	// Validation admits a family only on a words match.
+	if (rule.match.kind === "words" && rule.sub !== undefined)
+		return `${rule.match.word} <subcommand>`;
+	return joinParts(selectorAndGrammarOf(rule), freeformTailOf(rule));
+}
 
-export function reservedLiterals(command: Command): ReadonlySet<string> {
-	const cached = reservedCache.get(command);
-	if (cached !== undefined) return cached;
-	const literals = new Set<string>();
-	const walk = (level: Group): void => {
-		for (const rule of level.rules) {
-			if (rule.match.kind === "words") literals.add(rule.match.word);
-			for (const slot of rule.slots ?? []) {
-				if (slot.kind === "choice") {
-					for (const value of slot.options) literals.add(value);
-				}
-			}
-			if (rule.sub) walk(rule.sub);
-		}
-	};
-	walk(command);
-	reservedCache.set(command, literals);
-	return literals;
+/** A level's derived usage line: every rule's entry, in declaration order,
+ * joined by a spaced pipe. A rule whose contribution is empty — the bare home
+ * rule declaring nothing, whose form is only the level's address —
+ * contributes nothing and leaves no separator behind; flags
+ * never enter the line. A level at which no rule contributes renders `""`,
+ * which `joinParts` composes into the bare address.
+ *
+ * shortcut: the line restates every contributing rule unboundedly, so a
+ * large level's registration description and error forms grow with it; add
+ * a collapse knob when a consumer needs a shorter registration description.
+ */
+function levelLine(group: Group): string {
+	const entries = group.rules.map(lineEntryOf).filter((entry) => entry !== "");
+	return entries.join(" | ");
+}
+
+/** The level's grammar form: the typed address plus the level's derived
+ * usage line. Every site that renders a level's collapsed line — the
+ * registration description, the error's grammar form, the degraded help
+ * floor — composes through here, so the sites cannot drift. */
+export function levelFormOf(group: Group, levelAddr: string): string {
+	return joinParts(levelAddr, levelLine(group));
 }

@@ -9,34 +9,36 @@
  */
 
 import {
-	flagAcceptors,
 	rootLevel,
+	reservedLiterals,
 	settle,
 	verdict,
+	knownOnFor,
 	type Level,
 } from "./matching.ts";
 import { splitHead } from "./line.ts";
 import { scan } from "./parse.ts";
-import {
-	addressOf,
-	formOf,
-	joinAddr,
-	joinRoute,
-	reservedLiterals,
-} from "./derive.ts";
+import { addressOf, formOf, levelFormOf, type Site } from "./derive.ts";
+import { joinRoute } from "./paths.ts";
 import {
 	enumSlotMessage,
+	exclusiveFlagMessage,
 	expectedFormMessage,
 	flagValueMessage,
-	helpText,
-	type Site,
 	tooManyArgsMessage,
 	unknownFlagMessage,
 	unknownInputMessage,
 	unclaimedTailMessage,
-} from "./help.ts";
-import type { Command, ErrorReason, Route, Rule } from "./spec.ts";
-import type { CommandPaths } from "./validate.ts";
+} from "./messages.ts";
+import { helpText } from "./help.ts";
+import {
+	choicesOf,
+	type Command,
+	type ErrorReason,
+	type Route,
+	type Rule,
+} from "./spec.ts";
+import type { CommandPaths } from "./paths.ts";
 
 /**
  * Route the string pi hands the command handler: scan, amputate the freeform
@@ -86,14 +88,6 @@ interface Carried {
 
 type Outcome = Route<string>;
 
-/** The sibling addresses whose line re-routes with the flag typed back —
- * the unknown-flag sentence's enumeration, rendered by `help.ts`. */
-function knownOnFor(level: Level, token: string): string[] {
-	return flagAcceptors(level.command, token).map((rule) =>
-		addressOf(rule, level.addr),
-	);
-}
-
 /** The rejecting rule's site. */
 function ruleSite(level: Level, rule: Rule): Site {
 	return {
@@ -103,12 +97,14 @@ function ruleSite(level: Level, rule: Rule): Site {
 	};
 }
 
-/** The rejecting level's own site. */
+/** The rejecting level's own site: the grammar form is the level's derived
+ * usage line, the same line its help block and the registration description
+ * carry. */
 function levelSite(level: Level): Site {
 	return {
 		address: level.addr,
 		path: level.path,
-		form: joinAddr(level.addr, level.command.usage),
+		form: levelFormOf(level.command, level.addr),
 	};
 }
 
@@ -187,24 +183,32 @@ function runRule(
 		// A dead state no continuation repairs; the reason picks the error.
 		if (judged.reason === "flags") {
 			const res = judged.resolution;
-			return res.reason === "unknown-flag"
-				? errRoute(
-						"unknown-flag",
-						unknownFlagMessage(
-							site,
-							res.token,
-							knownOnFor(level, res.token),
-							level.addr,
-						),
+			if (res.reason === "unknown-flag") {
+				return errRoute(
+					"unknown-flag",
+					unknownFlagMessage(
 						site,
-					)
-				: errRoute(res.reason, flagValueMessage(site, res), site);
+						res.token,
+						knownOnFor(level, res.token),
+						level.addr,
+					),
+					site,
+				);
+			}
+			if (res.reason === "exclusive") {
+				return errRoute(
+					"exclusive",
+					exclusiveFlagMessage(site, res.names),
+					site,
+				);
+			}
+			return errRoute(res.reason, flagValueMessage(site, res), site);
 		}
 		if (judged.reason === "reserved") {
 			return unknownInput(level, "reserved");
 		}
-		if (judged.reason === "empty-subject") {
-			return errRoute("empty-subject", expectedFormMessage(site), site);
+		if (judged.reason === "incomplete-glyph") {
+			return errRoute("incomplete-glyph", expectedFormMessage(site), site);
 		}
 		if (judged.reason === "arity") {
 			return errRoute("arity", tooManyArgsMessage(site), site);
@@ -212,6 +216,20 @@ function runRule(
 		return enumErr(judged.slot);
 	}
 	if (judged.kind === "pending") {
+		// The bare-input help setting replaces the missing refusal alone: only
+		// on truly bare input — no payload word, no committed separator — does
+		// the rule's own help block answer. Every dead refusal outranks it (a
+		// rejected flag on an otherwise bare line is dead, never a block), a
+		// separator marks a typed tail the block must never swallow, and where
+		// the required prefix is empty the line judges as a run instead — which
+		// declaration validation rules out for a setting-bearing rule.
+		if (
+			rest.length === 0 &&
+			carried.text === undefined &&
+			choicesOf(rule).some((choice) => choice.slot.bareHelp === true)
+		) {
+			return helpRoute(level.root, path);
+		}
 		// A pending state is an error once the line stops here: the required
 		// prefix is unfilled, and the sentence is the form expectation.
 		return errRoute("missing", expectedFormMessage(site), site);
@@ -246,7 +264,7 @@ function helpRoute(root: Command, path: string): Outcome {
 
 /** An error route: the rejecting site's route path and grammar form pass
  * through, and the message is the rejection's full default sentence from
- * `help.ts` — pointer suffix included where the sentence shape calls for it. */
+ * `messages.ts` — pointer suffix included where the sentence shape calls for it. */
 function errRoute(reason: ErrorReason, message: string, site: Site): Outcome {
 	return {
 		kind: "error",

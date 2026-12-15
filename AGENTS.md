@@ -6,8 +6,8 @@ direction.
 
 Scope is settled. `0.1.0` ships `./command`, with the tokenizer as its internal
 `./parse` module (no exports-map entry); `./ui` (picker engine and presets)
-lands in the next minor. The full design and migration plan live in
-[PLAN-pi-input-migration.md](PLAN-pi-input-migration.md).
+lands in the next minor. The contracts are `README.md`'s; the migration plan
+lives in [PLAN-pi-input-migration.md](PLAN-pi-input-migration.md).
 
 The package's seam is **user input**: everything that turns what the user typed
 or selected into structured data a handler can act on — tokenizing, dispatch,

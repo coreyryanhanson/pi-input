@@ -8,21 +8,29 @@
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { scan, unescape, type ScanTail } from "./parse.ts";
 import { splitHead } from "./line.ts";
-import { joinRoute, reservedLiterals } from "./derive.ts";
+import { joinRoute } from "./paths.ts";
+import { reservedLiterals } from "./matching.ts";
 import {
-	choiceSlot,
+	choicesOf,
+	classifyOption,
+	flagsOf,
+	glyphOptionOf,
 	positionalRoom,
+	slotsOf,
+	type ChoiceOption,
+	type ChoiceSlot,
 	type Command,
+	type FlagEntry,
 	type Rule,
-	type RuleFlags,
 	type Slot,
 } from "./spec.ts";
-import type { CommandPaths } from "./validate.ts";
+import type { CommandPaths } from "./paths.ts";
 import {
 	acceptsFlags,
 	acceptsWord,
 	bareRule,
 	claimerOf,
+	claimsToken,
 	fallbackRule,
 	rootLevel,
 	selectsByPrefix,
@@ -67,6 +75,13 @@ export type CompletionSlot = {
 	flags: readonly string[];
 	/** The declared word slot's name, when the filled position reads one. */
 	name?: string;
+	/** The choice option this call answers, when the filled position is a
+	 * choice slot and the option takes supplied values — a free or glyph
+	 * option, named by the option's `name`. A fixed word is the spec's own
+	 * vocabulary and never reaches a supplier; every call that answers no
+	 * choice option — a plain word slot's, a contested fallback's, a
+	 * word-prefix subject's — omits the field, never passes `undefined`. */
+	option?: string;
 };
 
 /** One supplier's signature: the partial text under the cursor and the slot
@@ -223,9 +238,14 @@ async function contestedCandidates(
 	// selected — `claim`'s own glyph test — so the position is that rule's
 	// subject slot: the supplier sees the glyph-stripped partial (empty at
 	// the bare glyph) and its values re-add the glyph; a supplier-less rule
-	// completes nothing past it. A selector word starting with a sibling
-	// prefix is rejected at declaration (validate.ts), so no vocabulary can be
-	// masked by this early return.
+	// completes nothing past it. The same early return answers a match
+	// choice whose glyph the partial has reached: that glyph option owns the
+	// position, its supplier sees the stripped partial and its values re-add
+	// the glyph. A selector word starting with a sibling prefix, a selector
+	// word beginning with a match-choice glyph, and any overlap between a
+	// match-choice glyph and a sibling prefix or match-choice option are
+	// rejected at declaration, so no vocabulary can be masked by these early
+	// returns.
 	for (const rule of level.command.rules) {
 		if (selectsByPrefix(rule, partial)) {
 			if (!acceptsFlags(rule, flagTokens)) return helpOnly(partial);
@@ -233,13 +253,38 @@ async function contestedCandidates(
 				suppliers,
 				joinRoute(level.path, rule.id),
 				partial.slice(rule.match.prefix.length),
-				supplierSlot(0, [], flagTokens, rule.slots?.[0]),
-				(word) => acceptsWord(rule, [], word, reserved),
+				supplierSlot(0, [], flagTokens, slotsOf(rule)[0]),
+				(word) => acceptsWord(rule, 0, word, reserved),
 				rule.match.prefix,
 			);
 		}
+		if (rule.match.kind === "choice") {
+			const glyph = glyphOptionOf(partial, rule.match.options);
+			if (glyph !== undefined) {
+				if (!acceptsFlags(rule, flagTokens)) return helpOnly(partial);
+				return supplierCandidates(
+					suppliers,
+					joinRoute(level.path, rule.id),
+					glyph.rest,
+					supplierSlot(0, [], flagTokens, undefined, glyph.option.name),
+					(word) => acceptsWord(rule, 0, glyph.option.glyph + word, reserved),
+					glyph.option.glyph,
+				);
+			}
+		}
 	}
 	const candidates: CompletionCandidate[] = [];
+	// A value offered for a later rule's option — or for the level's fallback
+	// supplier — must avoid every earlier rule's first-token claim —
+	// first-claim routing would hand the token to the earlier rule, and the
+	// popup offers exactly what the router accepts.
+	const claimedEarlier = (mine: Rule, word: string): boolean => {
+		for (const rule of level.command.rules) {
+			if (rule === mine) return false;
+			if (claimsToken(rule, word)) return true;
+		}
+		return false;
+	};
 	for (const rule of level.command.rules) {
 		if (rule.match.kind === "words") {
 			if (
@@ -257,6 +302,29 @@ async function contestedCandidates(
 			// empty or still short of it, ending at the glyph with no trailing
 			// space — the user keeps typing the subject in the same token.
 			candidates.push({ word: rule.match.prefix, openEnded: true });
+		} else if (rule.match.kind === "choice" && acceptsFlags(rule, flagTokens)) {
+			// The match kind is decided above, so the first choice pair is the
+			// match form's (`choicesOf` materializes it at index 0).
+			const matchChoice = choicesOf(rule)[0];
+			if (matchChoice !== undefined) {
+				// The match choice's offers stand beside the sibling selectors':
+				// the fixed words as selector words are, the glyph as a prefix glyph
+				// is, and the free and glyph options' supplied values through the
+				// rule's supplier, filtered by the earlier claims.
+				candidates.push(
+					...(await choiceCandidates(
+						rule,
+						matchChoice,
+						[],
+						flagTokens,
+						partial,
+						suppliers,
+						reserved,
+						joinRoute(level.path, rule.id),
+						(word) => !claimedEarlier(rule, word),
+					)),
+				);
+			}
 		}
 	}
 	// The level's fallback supplies the position beside the selectors, before
@@ -269,13 +337,18 @@ async function contestedCandidates(
 				joinRoute(level.path, fallback.id),
 				partial,
 				{ position: 0, words: [], flags: flagTokens },
-				(word) => acceptsWord(fallback, [], word, reserved),
+				(word) =>
+					acceptsWord(fallback, 0, word, reserved) &&
+					!claimedEarlier(fallback, word),
 			)),
 		);
 	}
 	const bare = bareRule(level.command);
 	if (bare !== undefined && acceptsFlags(bare, flagTokens)) {
-		for (const candidate of ruleFlagCandidates(bare.flags)) {
+		for (const candidate of ruleFlagCandidates(
+			bare.flags,
+			committedFlagNames(flagTokens),
+		)) {
 			if (candidate.word.startsWith(partial)) candidates.push(candidate);
 		}
 	}
@@ -304,18 +377,21 @@ async function leafCandidates(
 	const candidates: CompletionCandidate[] = [];
 	const room = positionalRoom(rule);
 	const position = payload.length;
-	const choice = choiceSlot(rule);
+	const choice = choicesOf(rule).find((entry) => entry.index === position);
 	if (position < room) {
-		if (choice !== undefined && position === choice.index) {
-			// The closed verb slot: every option word the offer test accepts.
-			for (const word of choice.slot.options) {
-				if (
-					word.startsWith(partial) &&
-					acceptsWord(rule, payload, word, reserved)
-				) {
-					candidates.push({ word });
-				}
-			}
+		if (choice !== undefined) {
+			candidates.push(
+				...(await choiceCandidates(
+					rule,
+					choice,
+					verdicted.args,
+					flagTokens,
+					partial,
+					suppliers,
+					reserved,
+					joinRoute(level.path, rule.id),
+				)),
+			);
 		} else {
 			// A free-form payload slot: the rule's supplier answers it with the
 			// words the handler will receive and the raw flag tokens.
@@ -328,44 +404,145 @@ async function leafCandidates(
 						verdicted.args.length,
 						verdicted.args,
 						flagTokens,
-						rule.slots?.[position],
+						slotsOf(rule)[position],
 					),
-					(word) => acceptsWord(rule, payload, word, reserved),
+					(word) => acceptsWord(rule, payload.length, word, reserved),
 				)),
 			);
 		}
 	}
-	for (const candidate of ruleFlagCandidates(rule.flags)) {
+	for (const candidate of ruleFlagCandidates(
+		rule.flags,
+		committedFlagNames(flagTokens),
+	)) {
 		if (candidate.word.startsWith(partial)) candidates.push(candidate);
 	}
 	candidates.push(...helpOnly(partial));
 	return candidates;
 }
 
-/** The rule's declared flags as candidates: bools as `--name`, value flags
- * as `--name=` — pi's grammar has no space-separated flag values, so the
- * `=` is mandatory and the candidate ends at it, mid-token. */
-function ruleFlagCandidates(
-	flags: RuleFlags | undefined,
-): CompletionCandidate[] {
-	if (flags === undefined) return [];
+/** The offers at a choice position: every option's values the offer test
+ * accepts, in declared order — the fixed words from the spec (never from the
+ * supplier), a glyph option's bare glyph as a candidate that does not end the
+ * token, and the free and glyph options' supplied values from the rule's
+ * supplier, consulted by the partial token's state: empty, once per free and
+ * glyph option in declared order; beginning with one of the choice's glyphs,
+ * that glyph option alone, answered the partial stripped of its glyph; any
+ * other partial word, the free option alone — a glyph option's values carry
+ * the glyph in front, so no other partial can match them. Each call names
+ * the option it answers in `option`, sees the words committed before the
+ * choice as the handler will receive them; an option the supplier answers
+ * with nothing offers nothing. The library re-adds a glyph option's glyph in front
+ * of the values it supplies before the offer test judges them, so the test
+ * sees the value as typed; a free-option value another option would claim —
+ * one equal to a fixed word or beginning with a choice glyph fills that
+ * option, not the free one — is not offered, so the popup offers exactly
+ * what the router accepts. `guard`, when passed, additionally drops a
+ * free-option value — the completion walker's contested-position filter,
+ * which refuses a supplied value an earlier sibling's match would claim
+ * first; glyph-option values need no guard, since every overlap between a
+ * match-choice glyph and a sibling's first-token claim is refused at
+ * declaration. */
+async function choiceCandidates(
+	rule: Rule,
+	choice: { index: number; slot: ChoiceSlot },
+	args: readonly string[],
+	flagTokens: readonly string[],
+	partial: string,
+	suppliers: SupplierMap | undefined,
+	reserved: ReadonlySet<string>,
+	path: string,
+	guard?: (word: string) => boolean,
+): Promise<CompletionCandidate[]> {
 	const candidates: CompletionCandidate[] = [];
-	for (const name of flags.known ?? []) candidates.push({ word: `--${name}` });
-	for (const name of flags.values ?? []) {
-		candidates.push({ word: `--${name}=`, openEnded: true });
+	const { options } = choice.slot;
+	// The choice's already-filled values — the supplier slot's prefix and the
+	// claim filter's baseline; `acceptsWord` reads the position alone.
+	const committed = args.slice(0, choice.index);
+	for (const option of options) {
+		if (option.kind === "fixed") {
+			if (
+				option.word.startsWith(partial) &&
+				acceptsWord(rule, choice.index, option.word, reserved)
+			) {
+				candidates.push({ word: option.word });
+			}
+		} else if (
+			option.kind === "glyph" &&
+			option.glyph.startsWith(partial) &&
+			acceptsWord(rule, choice.index, option.glyph, reserved)
+		) {
+			candidates.push({ word: option.glyph, openEnded: true });
+		}
+	}
+	// A free-option value another option would claim is dropped before the
+	// offer test: the classification fills the fixed word or the glyph option
+	// first, so offering it "for" the free option would misname its fill.
+	const claimed = (word: string): boolean => {
+		const filled = classifyOption(word, options);
+		return filled !== undefined && filled.option.kind !== "free";
+	};
+	const call = async (
+		option: Extract<ChoiceOption, { kind: "free" | "glyph" }>,
+		callPartial: string,
+		glyph?: string,
+	): Promise<CompletionCandidate[]> =>
+		supplierCandidates(
+			suppliers,
+			path,
+			callPartial,
+			supplierSlot(choice.index, committed, flagTokens, undefined, option.name),
+			// A glyph option's keep judges the finished token — the glyph the
+			// assembly re-adds is part of the value the router classifies.
+			glyph === undefined
+				? (word) =>
+						acceptsWord(rule, choice.index, word, reserved) &&
+						!claimed(word) &&
+						(guard?.(word) ?? true)
+				: (word) => acceptsWord(rule, choice.index, glyph + word, reserved),
+			glyph,
+		);
+	if (partial === "") {
+		for (const option of options) {
+			if (option.kind === "free") {
+				candidates.push(...(await call(option, "")));
+			} else if (option.kind === "glyph") {
+				candidates.push(...(await call(option, "", option.glyph)));
+			}
+		}
+	} else {
+		const partialGlyph = glyphOptionOf(partial, options);
+		if (partialGlyph !== undefined) {
+			candidates.push(
+				...(await call(
+					partialGlyph.option,
+					partialGlyph.rest,
+					partialGlyph.option.glyph,
+				)),
+			);
+		} else {
+			const free = options.find(
+				(option): option is Extract<ChoiceOption, { kind: "free" }> =>
+					option.kind === "free",
+			);
+			if (free !== undefined) candidates.push(...(await call(free, partial)));
+		}
 	}
 	return candidates;
 }
 
 /** A supplier's slot literal; `name` is omitted when the filled position
- * reads no word slot — only word slots carry names, and under
- * `exactOptionalPropertyTypes` it must never be passed as `undefined`. */
+ * reads no word slot — only word slots carry names — and `option` is present
+ * only on a choice option's call; under `exactOptionalPropertyTypes` an
+ * absent field is omitted, never passed as `undefined`. */
 function supplierSlot(
 	position: number,
 	words: readonly string[],
 	flags: readonly string[],
 	slot: Slot | undefined,
+	option?: string,
 ): CompletionSlot {
+	if (option !== undefined) return { position, words, flags, option };
 	const name = slot?.kind === "word" ? slot.name : undefined;
 	return name === undefined
 		? { position, words, flags }
@@ -376,6 +553,50 @@ function supplierSlot(
  * the router's own vocabulary, answered before every check. */
 function helpOnly(partial: string): CompletionCandidate[] {
 	return "--help".startsWith(partial) ? [{ word: "--help" }] : [];
+}
+
+/** The rule's declared flags as candidates, entries in declared order: bools
+ * as `--name`, value flags as `--name=` — pi's grammar has no space-separated
+ * flag values, so the `=` is mandatory and the candidate ends at it,
+ * mid-token. A flag that another committed member of its exclusive set would
+ * make refused is not offered; the rule's other candidates are unaffected —
+ * the same flag again is no conflict, so a committed member stays offered. */
+function ruleFlagCandidates(
+	flags: readonly FlagEntry[] | undefined,
+	committed: ReadonlySet<string>,
+): CompletionCandidate[] {
+	if (flags === undefined) return [];
+	const candidates: CompletionCandidate[] = [];
+	for (const entry of flags) {
+		const members = flagsOf(entry);
+		for (const flag of members) {
+			if (
+				entry.kind === "set" &&
+				members.some(
+					(other) => other.name !== flag.name && committed.has(other.name),
+				)
+			) {
+				continue;
+			}
+			candidates.push(
+				flag.kind === "bool"
+					? { word: `--${flag.name}` }
+					: { word: `--${flag.name}=`, openEnded: true },
+			);
+		}
+	}
+	return candidates;
+}
+
+/** The flag names committed so far, from the raw tokens (`--a=b` names `a`):
+ * the committed names the popup suppression reads. */
+function committedFlagNames(flagTokens: readonly string[]): Set<string> {
+	const names = new Set<string>();
+	for (const token of flagTokens) {
+		const eq = token.indexOf("=");
+		names.add(eq === -1 ? token.slice(2) : token.slice(2, eq));
+	}
+	return names;
 }
 
 /** Consults one supplier by leaf-rule path — the supplier contract (throw,

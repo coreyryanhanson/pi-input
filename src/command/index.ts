@@ -1,6 +1,6 @@
 /**
  * The command router for `pi-input/command`: a declarative spec becomes
- * dispatch, help, usage, menus and error pointers. One grammar for every
+ * dispatch, help, usage and error pointers. One grammar for every
  * command; no hand-written `--help` blocks.
  *
  * The router takes the string pi hands a `registerCommand` handler (the text
@@ -9,35 +9,40 @@
  * `args`/`flags` only; the one raw-text field is a declared freeform tail's
  * `text`, amputated at the entry and never tokenized.
  *
- * The implementation lives in ten internal modules, wired here:
- * `spec.ts` (the contract types and pure helpers over a rule), `derive.ts`
- * (spec-derived text: addresses, grammar forms, route paths, reserved
- * literals), `validate.ts` (declaration-time validation and the path-union
- * type derivation), `parse.ts` (the tokenizer — the pi-parity surface),
- * `line.ts` (the `--` separator, flag classification, and the shared
- * head/tail split), `matching.ts` (the claim and positional semantics
- * dispatch and completion share), `router.ts` (routing), `completions.ts`
- * (the argument-completion walker), `emit.ts` (completion value assembly),
- * and `help.ts` (renderers and the router's default sentences). The public
- * API is exactly the re-exports below.
+ * The implementation lives in one internal module per job, each with its own
+ * header contract, wired by the imports below. The public API is exactly the
+ * re-exports below.
  */
 
-export { defineCommand, defineGroup } from "./validate.ts";
-export { reservedLiterals } from "./derive.ts";
+export { defineCommand, defineGroup } from "./define.ts";
+export { classifyOption, optionOf } from "./spec.ts";
+export { reservedLiterals } from "./matching.ts";
 export type {
+	ChoiceOption,
+	ChoiceSlot,
 	Command,
+	CommandInput,
 	ErrorReason,
+	Flag,
+	FlagEntry,
+	FlagSet,
 	Flags,
 	Group,
+	GroupInput,
 	Handler,
+	HandlerInput,
 	Match,
+	MatchInput,
 	Route,
 	Rule,
-	RuleFlags,
+	RuleInput,
 	Slot,
+	SlotInput,
 } from "./spec.ts";
-export type { CommandPaths, Handlers } from "./validate.ts";
+export type { CommandPaths, Handlers } from "./paths.ts";
+export type { Normalize } from "./normalize.ts";
 export { route } from "./router.ts";
+export { dispatch } from "./dispatch.ts";
 export { argumentCompletions } from "./completions.ts";
 export type {
 	CompletionSlot,
@@ -45,9 +50,11 @@ export type {
 	CompletionSuppliers,
 } from "./completions.ts";
 export {
+	DEFAULT_FOOTER,
+	DEFAULT_TAIL,
 	describeCommand,
 	helpText,
-	menuLines,
 	pointer,
 	usageLine,
 } from "./help.ts";
+export type { HelpWording } from "./help.ts";

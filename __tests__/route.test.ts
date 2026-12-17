@@ -432,13 +432,16 @@ describe("route: glyph options at choice slots", () => {
 		);
 	});
 
-	test("the completer offers the fixed word and the bare glyph at the choice", async () => {
+	test("a supplier-less glyph option offers the bare glyph only at the empty partial", async () => {
 		const complete = argumentCompletions(glyphish);
-		// The glyph ends mid-token: no trailing space, the caret stays inside
-		// the word being typed.
+		// The bare glyph is the discovery half: with no supplier wired, the
+		// empty partial's strict-prefix row is the only advertisement of the
+		// form — the user types the rest blind. The glyph ends mid-token: no
+		// trailing space, the caret stays inside the word being typed.
 		await expectRow(complete, "solo ", ["solo all ", "solo +", "solo --help "]);
-		// A typed glyph narrows the offers to the glyph itself.
-		await expectRow(complete, "solo +", ["solo +"]);
+		// The glyph is complete and no supplier answers it: the bare row has
+		// yielded and nothing replaces it — the popup closes.
+		await expectRow(complete, "solo +", null);
 		await expectRow(complete, "solo a", ["solo all "]);
 	});
 

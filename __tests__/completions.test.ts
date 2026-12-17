@@ -314,9 +314,10 @@ describe("argumentCompletions: kbish with a supplier", () => {
 
 // The per-option supplier protocol at a choice position: each call names the
 // option it answers in `option`, the fixed words never reach a supplier, and
-// the consultation follows the partial token's state — empty, once per
-// value-taking option in declared order; behind a choice glyph, that glyph
-// option alone, stripped; any other partial, the free option alone.
+// the consultation follows the partial token's state — the free option's
+// supplier at every partial that does not begin with a glyph, the empty one
+// included; from a choice glyph's complete glyph, that glyph option alone,
+// answered the stripped partial.
 
 describe("argumentCompletions: the per-option calls at a choice position", () => {
 	type Call = { partial: string; slot: CompletionSlot };
@@ -331,21 +332,20 @@ describe("argumentCompletions: the per-option calls at a choice position", () =>
 		},
 	});
 
-	test("an empty partial consults each value-taking option once, named", async () => {
+	test("an empty partial consults the free option alone, named", async () => {
 		const calls: Call[] = [];
 		const complete = argumentCompletions(choicy, recording(calls));
-		// Declared order: the fixed word from the spec, the bare glyph, the
-		// free option's values, the glyph option's values with the glyph
-		// re-added. A value another option would claim ("on" the fixed word,
-		// "+x" the glyph) and a reserved word ("list", the sibling selector)
-		// drop from the free offers; the glyph option's "+list" stays —
-		// behind its glyph the value is grammar, not data.
+		// Declared order: the fixed word from the spec, the bare glyph (the
+		// empty partial is a strict prefix of it — the on-ramp row), the free
+		// option's values. A value another option would claim ("on" the fixed
+		// word, "+x" the glyph) and a reserved word ("list", the sibling
+		// selector) drop from the free offers; the glyph option's supplier is
+		// not consulted until its glyph is completely typed, so no values
+		// accompany the bare row.
 		await expectRow(complete, "pick ", [
 			"pick on ",
 			"pick +",
 			"pick v1 ",
-			"pick +t1 ",
-			"pick +list ",
 			"pick --help ",
 		]);
 		expect(calls).toEqual([
@@ -353,17 +353,15 @@ describe("argumentCompletions: the per-option calls at a choice position", () =>
 				partial: "",
 				slot: { position: 0, words: [], flags: [], option: "value" },
 			},
-			{
-				partial: "",
-				slot: { position: 0, words: [], flags: [], option: "toolset" },
-			},
 		]);
 	});
 
 	test("a glyph partial consults that glyph option alone, stripped", async () => {
 		const calls: Call[] = [];
 		const complete = argumentCompletions(choicy, recording(calls));
-		await expectRow(complete, "pick +", ["pick +", "pick +t1 ", "pick +list "]);
+		// The bare row yielded: the glyph is complete, its values advertise
+		// the form.
+		await expectRow(complete, "pick +", ["pick +t1 ", "pick +list "]);
 		expect(calls).toEqual([
 			{
 				partial: "",
@@ -443,13 +441,13 @@ describe("argumentCompletions: the match choice at the contested position", () =
 
 	test("the fixed words and the glyph stand beside the sibling selectors' offers", async () => {
 		const complete = argumentCompletions(mergy, recording([]));
+		// The bare glyph at the empty partial is the on-ramp row; the glyph
+		// option's values join only from the glyph onward, so none stand here.
 		await expectRow(complete, "", [
 			"status ",
 			"on ",
 			"off ",
 			"+",
-			"+paint ",
-			"+shell ",
 			"all ",
 			"kb1 ",
 			"--help ",
@@ -470,7 +468,7 @@ describe("argumentCompletions: the match choice at the contested position", () =
 		await expectRow(complete, "k", ["kb1 "]);
 	});
 
-	test("a mid-glyph partial is the match choice's glyph option alone", async () => {
+	test("the complete glyph consults the match choice's glyph option alone", async () => {
 		const calls: Call[] = [];
 		const complete = argumentCompletions(mergy, recording(calls));
 		await expectRow(complete, "+", ["+paint ", "+shell "]);
@@ -484,15 +482,13 @@ describe("argumentCompletions: the match choice at the contested position", () =
 		]);
 	});
 
-	test("the free and glyph options' calls at the empty partial name their options", async () => {
+	test("the free option's call at the empty partial names its option", async () => {
 		const calls: Call[] = [];
 		const complete = argumentCompletions(mergy, recording(calls));
+		// The glyph option's supplier waits for its glyph: only the free
+		// option's call fires at the empty partial.
 		await valuesOf(complete, "");
 		expect(calls).toEqual([
-			{
-				partial: "",
-				slot: { position: 0, words: [], flags: [], option: "toolset" },
-			},
 			{
 				partial: "",
 				slot: { position: 0, words: [], flags: [], option: "name" },

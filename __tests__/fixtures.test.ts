@@ -891,25 +891,13 @@ describe("fixture leadfree: the leading choice before a word slot", () => {
 		);
 	});
 
-	test("the completer keeps the choice position live and the slot after it supplied", async () => {
+	test("the slot after the leading choice supplies as a plain word slot", async () => {
 		const complete = argumentCompletions(leadfree, {
 			go: (partial) => ["target"].filter((w) => w.startsWith(partial)),
 		});
-		// Empty partial: the free option's values, then the glyph option's with
-		// the glyph re-added; the bare glyph stays the mid-token candidate.
-		await expectRow(complete, "go ", [
-			"go +",
-			"go target ",
-			"go +target ",
-			"go --help ",
-		]);
-		// A non-glyph partial consults the free option alone — a glyph option's
-		// values carry the glyph in front, so none can match.
-		await expectRow(complete, "go t", ["go target "]);
-		// The glyph partial consults the glyph option alone, stripped of it.
-		await expectRow(complete, "go +", ["go +", "go +target "]);
-		// The slot after the choice is a plain word slot: the committed choice
-		// value in `words`, no `option` named.
+		// The choice-position timing rows live on choicy and plusplus; this
+		// fixture pins the geometry — the slot after the choice is a plain
+		// word slot: the committed choice value in `words`, no `option` named.
 		await expectRow(complete, "go web1 ", [
 			"go web1 target ",
 			"go web1 --help ",
@@ -932,6 +920,24 @@ const twoglyph = defineCommand({
 			id: "xray",
 			match: { kind: "words", word: "xray" },
 			summary: "x-ray vision",
+		},
+	],
+});
+
+// The same two-character reach for a choice glyph: `+` is a strict prefix of
+// `++`, so mid-glyph the bare row stands while the free option's supplier is
+// still the one consulted, and the glyph option's supplier waits for the
+// complete glyph.
+const plusplus = defineCommand({
+	name: "plusplus",
+	rules: [
+		{
+			id: "pick",
+			match: {
+				kind: "choice",
+				label: "pick",
+				options: [fixed("on"), free("value"), glyph("++", "toolset")],
+			},
 		},
 	],
 });
@@ -1448,6 +1454,49 @@ describe("argumentCompletions: twoglyph with a supplier", () => {
 	});
 });
 
+describe("argumentCompletions: the two-character choice glyph", () => {
+	type Call = { partial: string; slot: CompletionSlot };
+	const recording = (calls: Call[]): CompletionSuppliers<typeof plusplus> => ({
+		pick: (partial, slot) => {
+			calls.push({ partial, slot });
+			return slot.option === "value"
+				? ["+a", "plain"].filter((w) => w.startsWith(partial))
+				: ["brush"].filter((w) => w.startsWith(partial));
+		},
+	});
+
+	test("mid-glyph the bare row stands and the free option is still the one consulted", async () => {
+		const calls: Call[] = [];
+		const complete = argumentCompletions(plusplus, recording(calls));
+		// The empty partial: the fixed word, the bare glyph (a strict prefix of
+		// it), the free option's values — the glyph option's supplier waits.
+		await expectRow(complete, "", ["on ", "++", "+a ", "plain ", "--help "]);
+		// Mid-glyph: the bare `++` row and the free value that begins with the
+		// strict prefix coexist — only the full glyph claims a value — and the
+		// glyph option's supplier is still not consulted. A mid-word partial is
+		// no flag or empty token, so --help is not offered here.
+		await expectRow(complete, "+", ["++", "+a "]);
+		expect(calls).toEqual([
+			{
+				partial: "",
+				slot: { position: 0, words: [], flags: [], option: "value" },
+			},
+			{
+				partial: "+",
+				slot: { position: 0, words: [], flags: [], option: "value" },
+			},
+		]);
+		// At the complete glyph the bare row has yielded and the glyph option's
+		// supplier answers the stripped partial; the free one is not consulted.
+		await expectRow(complete, "++", ["++brush "]);
+		expect(calls).toHaveLength(3);
+		expect(calls[2]).toEqual({
+			partial: "",
+			slot: { position: 0, words: [], flags: [], option: "toolset" },
+		});
+	});
+});
+
 // The offer invariant over the /api grammar with its real suppliers, so it
 // cannot pass vacuously: per-path vocabularies, a whitespace value committing
 // as its quoted form, and a supplier passing values through unfiltered.
@@ -1772,8 +1821,6 @@ describe("fixture /tbox focus: fixed words beside the free and glyph options", (
 			"focus release ",
 			"focus web ",
 			"focus api ",
-			"focus +paint ",
-			"focus +shell ",
 			"focus --help ",
 		]);
 		await expectRow(complete, "focus +p", ["focus +paint "]);
@@ -1872,13 +1919,11 @@ describe("fixture /tbox root merge: the three arms as one choice", () => {
 			"+",
 			"g1 ",
 			"g2 ",
-			"+paint ",
-			"+shell ",
 			"--help ",
 		]);
 		// The verb choice's fixed words offer at the choice's own position.
 		await expectRow(complete, "all ", ["all on ", "all off ", "all --help "]);
-		// The mid-glyph partial is the toolset option alone.
+		// Past the glyph, the stripped partial consults the glyph option alone.
 		await expectRow(complete, "+p", ["+paint "]);
 	});
 });

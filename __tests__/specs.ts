@@ -566,9 +566,10 @@ export const duotail = defineCommand({
 
 // The per-option supplier protocol at a choice position: each call names the
 // option it answers in `option`, the fixed words never reach a supplier, and
-// the consultation follows the partial token's state — empty, once per
-// value-taking option in declared order; behind a choice glyph, that glyph
-// option alone, stripped; any other partial, the free option alone.
+// the consultation follows the partial token's state — the free option's
+// supplier at every partial that does not begin with a glyph, the empty one
+// included; from a choice glyph's complete glyph, that glyph option alone,
+// answered the stripped partial.
 
 export const choicy = defineCommand({
 	name: "choicy",

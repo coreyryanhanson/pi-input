@@ -162,6 +162,16 @@ async function walkLevel(
 	);
 }
 
+/** The shared glyph invariant — a `word-prefix` rule's prefix and a choice
+ * glyph option's glyph read the same: the bare glyph is a candidate only
+ * while the partial is a strict prefix of it (this function, the offer
+ * half), and the supplier is first consulted once the glyph is completely
+ * typed, the stripped partial, empty exactly at the bare glyph
+ * (`glyphOptionOf`, the supplier half). */
+function typingGlyph(glyph: string, partial: string): boolean {
+	return glyph.startsWith(partial) && partial !== glyph;
+}
+
 /** Candidates at a contested position — the level's first word, committed
  * empty here: every selector word in declaration order, a word-prefix glyph
  * while it is still being typed, the match choice's offers, the fallback
@@ -176,18 +186,12 @@ async function contestedCandidates(
 ): Promise<CompletionCandidate[]> {
 	const { flagTokens, partial } = pos;
 	const { suppliers, reserved } = walk;
-	// A word-prefix rule whose glyph the partial token has reached is
-	// selected — `claim`'s own glyph test — so the position is that rule's
-	// subject slot: the supplier sees the glyph-stripped partial (empty at
-	// the bare glyph) and its values re-add the glyph; a supplier-less rule
-	// completes nothing past it. The same early return answers a match
-	// choice whose glyph the partial has reached: that glyph option owns the
-	// position, its supplier sees the stripped partial and its values re-add
-	// the glyph. A selector word starting with a sibling prefix, a selector
-	// word beginning with a match-choice glyph, and any overlap between a
-	// match-choice glyph and a sibling prefix or match-choice option are
-	// rejected at declaration, so no vocabulary can be masked by these early
-	// returns.
+	// A rule whose glyph the partial token has reached owns the position and
+	// is answered through its supplier alone (`selectsByPrefix`/`glyphOptionOf`,
+	// the shared glyph invariant's supplier half); the early return also keeps
+	// the level's fallback supplier silent here — the glyph owner's values are
+	// the only data offered at its own partial. No vocabulary can be masked:
+	// selector/prefix/glyph overlaps are refused at declaration (`assertSpec`).
 	for (const rule of level.command.rules) {
 		if (selectsByPrefix(rule, partial)) {
 			if (!acceptsFlags(rule, flagTokens)) return helpOnly(partial);
@@ -229,12 +233,11 @@ async function contestedCandidates(
 			}
 		} else if (
 			rule.match.kind === "word-prefix" &&
-			rule.match.prefix.startsWith(partial) &&
+			typingGlyph(rule.match.prefix, partial) &&
 			acceptsFlags(rule, flagTokens)
 		) {
-			// The completed glyph is a candidate while the partial token is
-			// empty or still short of it, ending at the glyph with no trailing
-			// space — the user keeps typing the subject in the same token.
+			// The bare glyph ends the token with no trailing space — the user
+			// keeps typing the subject in the same token.
 			candidates.push({ word: rule.match.prefix, openEnded: true });
 		} else if (rule.match.kind === "choice" && acceptsFlags(rule, flagTokens)) {
 			// The match kind is decided above, so the first choice pair is the
@@ -346,8 +349,8 @@ async function leafCandidates(
 }
 
 /** The offers at a choice position: every option's values the offer test
- * accepts, in declared order — the call protocol and the partial-token cases
- * are the reference's Completion mechanics section. A free-option value
+ * accepts, in declared order, under the shared glyph invariant — the call
+ * protocol is the reference's Completion mechanics section. A free-option value
  * another option would claim — one equal to a fixed word or beginning with a
  * choice glyph — is not offered, so the popup offers exactly what the router
  * accepts; `guard`, when passed, additionally drops a free-option value (the
@@ -379,7 +382,7 @@ async function choiceCandidates(
 			}
 		} else if (
 			option.kind === "glyph" &&
-			option.glyph.startsWith(partial) &&
+			typingGlyph(option.glyph, partial) &&
 			acceptsWord(rule, choice.index, option.glyph, reserved)
 		) {
 			candidates.push({ word: option.glyph, openEnded: true });
@@ -412,31 +415,25 @@ async function choiceCandidates(
 				: (word) => acceptsWord(rule, choice.index, glyph + word, reserved),
 			glyph,
 		);
-	if (partial === "") {
-		for (const option of options) {
-			if (option.kind === "free") {
-				candidates.push(...(await call(option, "")));
-			} else if (option.kind === "glyph") {
-				candidates.push(...(await call(option, "", option.glyph)));
-			}
-		}
+	// The shared glyph invariant's supplier half (`glyphOptionOf`): the glyph
+	// option owning the partial answers through its supplier, otherwise the
+	// free option's is consulted at every partial that does not begin with a
+	// glyph, the empty one included.
+	const partialGlyph = glyphOptionOf(partial, options);
+	if (partialGlyph !== undefined) {
+		candidates.push(
+			...(await call(
+				partialGlyph.option,
+				partialGlyph.rest,
+				partialGlyph.option.glyph,
+			)),
+		);
 	} else {
-		const partialGlyph = glyphOptionOf(partial, options);
-		if (partialGlyph !== undefined) {
-			candidates.push(
-				...(await call(
-					partialGlyph.option,
-					partialGlyph.rest,
-					partialGlyph.option.glyph,
-				)),
-			);
-		} else {
-			const free = options.find(
-				(option): option is Extract<ChoiceOption, { kind: "free" }> =>
-					option.kind === "free",
-			);
-			if (free !== undefined) candidates.push(...(await call(free, partial)));
-		}
+		const free = options.find(
+			(option): option is Extract<ChoiceOption, { kind: "free" }> =>
+				option.kind === "free",
+		);
+		if (free !== undefined) candidates.push(...(await call(free, partial)));
 	}
 	return candidates;
 }
@@ -481,12 +478,11 @@ function appendFlagsAndHelp(
 
 /** Consults one supplier by leaf-rule path — the supplier contract (throw,
  * empty, filtering) is the root README's Command argument completions
- * section — re-adding the word-prefix glyph in front first (the rule's subject token),
- * so a subject value like
- * `--quartz` survives as the addressable `+--quartz`. `keep` is the caller's
- * offer test for the slot being completed (`acceptsWord`), keyed on the
- * slot — judging the finished candidate would miss the glyph and
- * over-filter. */
+ * section — re-adding the word-prefix glyph in front first (the rule's
+ * subject token), so a subject value like `--quartz` survives as the
+ * addressable `+--quartz`. `keep` is the caller's offer test for the slot
+ * being completed (`acceptsWord`), keyed on the slot — judging the finished
+ * candidate would miss the glyph and over-filter. */
 async function supplierCandidates(
 	suppliers: SupplierMap | undefined,
 	path: string,

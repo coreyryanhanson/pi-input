@@ -88,13 +88,13 @@ At the contested first position — the level's first word, where no rule owns t
 position yet — the offers are: every branch selector word in declaration order,
 a word-prefix glyph while it is still being typed, a match choice's offers
 beside them — its fixed words as selector words are, its glyph as a prefix glyph
-is, and its free and glyph options' supplied values through the rule's supplier
-— and a supplied value an earlier sibling's match would claim first under
-first-claim routing is not offered. The level's fallback supplier's candidates
-join the branch selectors; spec vocabulary is offered first and the union
-dedupes first-occurrence-wins. In the common case the reserved filter is what
-keeps a shared word to the spec position — the selector-owned supplier word is
-refused before the union — and the dedupe only backstops exempt-slot overlaps.
+is, its options' supplied values under the choice-position timing below — and a
+supplied value an earlier sibling's match would claim first under first-claim
+routing is not offered. The level's fallback supplier's candidates join the
+branch selectors; spec vocabulary is offered first and the union dedupes
+first-occurrence-wins. In the common case the reserved filter is what keeps a
+shared word to the spec position — the selector-owned supplier word is refused
+before the union — and the dedupe only backstops exempt-slot overlaps.
 
 Declared flags are offered at any flag or empty token — consumed flags
 re-offered, since re-setting a flag is accepted — but a flag another committed
@@ -105,20 +105,21 @@ the rule rejects — each reduce the popup to `--help` alone.
 At a choice position the fixed words are offered as they start matching the
 partial — the spec's own vocabulary, never a supplier's — and each glyph
 option's bare glyph is offered as a candidate that does not end the token —
-choosing it leaves the caret inside the word being typed. The free and glyph
-options' supplied values join through per-option calls to the rule's supplier,
-each naming the option it answers in `option`, consulted by the partial token's
-state: while it is empty, once per free and glyph option in declared order;
-while it begins with one of the choice's glyphs, that glyph option alone,
-answered the partial stripped of its glyph; while it is any other partial word,
-the free option alone — a glyph option's values carry the glyph in front, so no
-other partial can match them. The library re-adds a glyph option's glyph in
-front of the values it supplies before the offer test judges them, so the test
-sees the value as typed (a supplied value spelling a reserved word is offered
-and accepted behind its glyph), and a free-option value another option would
-claim — one equal to a fixed word or beginning with a choice glyph fills that
-option, not the free one — is not offered, so the popup offers exactly what the
-router accepts. An option the supplier answers with nothing offers nothing.
+choosing it leaves the caret inside the word being typed — while the partial is
+a strict prefix of the glyph. The free and glyph options' supplied values join
+through per-option calls to the rule's supplier, each naming the option it
+answers in `option`: a glyph option's supplier is first consulted once that
+option's glyph is completely typed — the choice glyph keeps the `word-prefix`
+timing — and is answered the partial stripped of its glyph, empty at the bare
+glyph; the free option's is consulted at every partial that does not begin with
+a glyph, the empty one included. A glyph option's values carry the glyph in
+front, so no other partial can match them. The library re-adds a glyph option's
+glyph in front of the values it supplies before the offer test judges them, so
+the test sees the value as typed (a supplied value spelling a reserved word is
+offered and accepted behind its glyph), and a free-option value another option
+would claim — one equal to a fixed word or beginning with a choice glyph fills
+that option, not the free one — is not offered, so the popup offers exactly what
+the router accepts. An option the supplier answers with nothing offers nothing.
 
 ## Corner cases
 

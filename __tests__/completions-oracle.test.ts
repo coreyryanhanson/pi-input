@@ -58,13 +58,12 @@ const universal = new Proxy(
 ) as CompletionSuppliers<Command>;
 
 describe("every offered value routes to an actionable state", () => {
-	// The total is a runaway guard, not a coverage target: measured over the
-	// fixture specs the sweep asserts 1169 values, well under the cap.
+	// The total is a runaway guard, not a coverage target.
 	test("with a universal supplier filling every free-form slot", async () => {
 		let total = 0;
 		for (const spec of SPECS) {
 			total += await sweepOffers(spec, universal);
 		}
-		expect(total).toBeGreaterThan(1150);
+		expect(total).toBeGreaterThan(1100);
 	}, 30_000);
 });

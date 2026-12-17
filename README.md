@@ -427,13 +427,13 @@ edge, so values assume the cursor sits at the token being typed.
 The helper walks the prefix with the same positional logic `route` applies,
 deriving each position's legal continuations: the branch selectors and a
 still-typing `word-prefix` glyph at the contested first position, the choice's
-fixed words at the choice's index, the owning rule's declared flags at any flag
-or empty token (`--name` for bools, `--name=` for value flags) — never an
-ancestor's — and `--help` in the same positions, last. Past a committed `--`
-separator — the freeform tail's boundary (see the freeform tail section) —
-nothing is offered, not even a file-path fallback: no candidate may leak into
-tail text. A `--` still being typed is a flag token under the cursor and
-completes as one.
+fixed words and still-typing glyph at the choice's index, the owning rule's
+declared flags at any flag or empty token (`--name` for bools, `--name=` for
+value flags) — never an ancestor's — and `--help` in the same positions, last.
+Past a committed `--` separator — the freeform tail's boundary (see the freeform
+tail section) — nothing is offered, not even a file-path fallback: no candidate
+may leak into tail text. A `--` still being typed is a flag token under the
+cursor and completes as one.
 
 A candidate is offered only when committing it keeps the line routable — or
 leaves it under its payload room, an unfilled required slot the next words
@@ -471,9 +471,10 @@ const suppliers = {
   resolved against a leaf, because at a contested position no leaf owns them
   yet.
 - `partial` is the token text under the cursor with any opening quote stripped
-  and in-quote escapes unescaped (`"coo` → `coo`); under a `word-prefix` rule
-  the glyph is stripped too, for that rule's supplier alone. Value assembly
-  re-escapes with the same rule and re-adds the glyph.
+  and in-quote escapes unescaped (`"coo` → `coo`); under a `word-prefix` rule,
+  and under a choice's glyph option from its glyph onward, the glyph is stripped
+  too, for those suppliers alone. Value assembly re-escapes with the same rule
+  and re-adds the glyph.
 - **Suppliers own their filtering.** The helper only wraps candidates (quoting,
   the glyph, the trailing space) and applies three drops — a candidate starting
   with `--`, a word the reserved-word match accepts outside the exempt slots,
@@ -487,14 +488,17 @@ const suppliers = {
   an empty candidate counts as no candidate.
 - Flag values complete nothing: they are neither spec vocabulary nor payload
   positions, so a supplier cannot reach them.
-- A `word-prefix` supplier is first consulted once its glyph is completely typed
-  — never mid-glyph, where the stripped partial does not exist — and sees the
-  stripped `partial`, empty at the bare glyph. A rule without a supplier
-  completes nothing past the glyph: the subject is typed blind.
+- A glyph option's supplier — a `word-prefix` rule's, or a choice's glyph
+  option's — is first consulted once that option's glyph is completely typed —
+  never mid-glyph, where the stripped partial does not exist — and sees the
+  stripped `partial`, empty at the bare glyph. A free option's supplier is
+  consulted at every partial that does not begin with a glyph, the empty one
+  included. A rule without a supplier completes nothing past the glyph: the
+  subject is typed blind.
 
-The choice-position call protocol — per-option calls to the rule's supplier,
-consulted by the partial token's state — and the contested first position's
-fallback union (offered order, dedupe, the reserved filter) are specified in the
+The choice-position call protocol — per-option calls to the rule's supplier —
+and the contested first position's fallback union (offered order, dedupe, the
+reserved filter) are specified in the
 [reference](https://github.com/coreyryanhanson/pi-input/blob/main/src/command/README.md).
 
 ### Keyboard flow and caveats

@@ -5,7 +5,7 @@
  * this one home, so they cannot disagree about where the head ends.
  */
 
-import type { SpanToken, ScanTail } from "./parse.ts";
+import type { SpanToken, ScanTail } from "../internal/parse.ts";
 
 /** The shared `--`/`--help` classification of a token run: a bare `--help`
  * token is a help request, any other `--`-prefixed token is a flag, and the
@@ -46,9 +46,10 @@ function separatorIndex(tokens: readonly SpanToken[], tail: ScanTail): number {
 /** The entry split the freeform grammar defines, shared by the router and
  * the completion walker: find the first `--` separator in the structured
  * region and classify the head — every token before it, or every token when
- * the line has none. Returns the separator's index so each caller derives
- * its own tail: the router amputates the freeform text one past the
- * separator's span, the completion walker goes silent past a committed one.
+ * the line has none. Returns the separator token itself, `undefined` when
+ * the line has none, so each caller derives its own tail: the router
+ * amputates the freeform text one past the separator's span, the completion
+ * walker goes silent past a committed one.
  * The amputation is positional and global, made before any rule is
  * consulted: the tail never re-enters matching, and callers route the head
  * alone. */
@@ -59,9 +60,10 @@ export function splitHead(
 	words: string[];
 	flagTokens: string[];
 	help: boolean;
-	sepAt: number;
+	sep: SpanToken | undefined;
 } {
 	const sepAt = separatorIndex(tokens, tail);
-	const head = sepAt === -1 ? tokens : tokens.slice(0, sepAt);
-	return { sepAt, ...classifyTokens(head.map((token) => token.text)) };
+	const sep = sepAt === -1 ? undefined : tokens[sepAt];
+	const head = sep === undefined ? tokens : tokens.slice(0, sepAt);
+	return { sep, ...classifyTokens(head.map((token) => token.text)) };
 }

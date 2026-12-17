@@ -2,12 +2,12 @@ import {
 	describeCommand,
 	defineCommand,
 	defineGroup,
-	route,
+	fixed,
 	usageLine,
 } from "../src/command/index.ts";
+import type { LeafRule } from "../src/command/spec.ts";
 import { describe, expect, test } from "vitest";
-import { asError } from "./helpers.ts";
-import { bareless, notebare, prefixish, web, wideish } from "./specs.ts";
+import { notebare, prefixish, web, wideish } from "./specs.ts";
 
 // The level-line composer: every level's usage line derives from its rules —
 // no level declares one. These pin the composer's edge cases; the renderers
@@ -119,28 +119,82 @@ describe("the usage line derived from the rules", () => {
 		});
 		expect(describeCommand(spec)).toBe("/ord first | second");
 	});
-});
 
-describe("the derived line at the three render sites", () => {
-	test("a level's derived line renders through the collapsed projection", () => {
-		// <cmd> --help is a block page; the derived line's one-line sites are
-		// the usage renderer, the registration description and the error's
-		// grammar form.
+	function usageOf(
+		extra: Partial<Omit<LeafRule, "id" | "match">> = {},
+	): string {
+		const spec = defineCommand({
+			name: "d",
+			rules: [{ id: "go", match: { kind: "words", word: "go" }, ...extra }],
+		});
+		return usageLine(spec, "go");
+	}
+
+	test("each slot kind renders by declared requiredness only", () => {
+		expect(usageOf({ slots: [{ kind: "word", name: "name" }] })).toBe(
+			"Usage: /d go <name>",
+		);
+		expect(
+			usageOf({ slots: [{ kind: "word", name: "name", optional: true }] }),
+		).toBe("Usage: /d go [<name>]");
+		expect(
+			usageOf({
+				slots: [
+					{
+						kind: "choice",
+						options: [fixed("on"), fixed("off")],
+					},
+				],
+			}),
+		).toBe("Usage: /d go <on | off>");
+		expect(
+			usageOf({
+				slots: [
+					{
+						kind: "choice",
+						options: [fixed("on"), fixed("off")],
+						optional: true,
+					},
+				],
+			}),
+		).toBe("Usage: /d go [on | off]");
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "a" },
+					{ kind: "word", name: "b", optional: true },
+				],
+			}),
+		).toBe("Usage: /d go <a> [<b>]");
+	});
+
+	test("empty slots render the bare address", () => {
+		expect(usageOf({})).toBe("Usage: /d go");
+	});
+
+	test("the freeform suffix appends to the grammar", () => {
+		expect(
+			usageOf({
+				slots: [
+					{ kind: "word", name: "domain", optional: true },
+					{ kind: "word", name: "name", optional: true },
+				],
+				freeform: { label: "<note>" },
+			}),
+		).toBe("Usage: /d go [<domain>] [<name>] [-- <note>]");
+		expect(
+			usageOf({
+				slots: [{ kind: "word", name: "a" }],
+				freeform: { label: "<note>" },
+			}),
+		).toBe("Usage: /d go <a> [-- <note>]");
+	});
+
+	// The full root line at its largest, so a composer regression cannot
+	// shrink the derived line silently.
+	test("the root level's full derived line renders through the usage renderer", () => {
 		expect(usageLine(web)).toBe(
 			"Usage: /web on | off | learn | status | install [chromium | firefox] | profile <subcommand> | cookies <subcommand> | <verb>",
 		);
-		expect(describeCommand(web)).toBe(
-			"/web on | off | learn | status | install [chromium | firefox] | profile <subcommand> | cookies <subcommand> | <verb>",
-		);
-	});
-
-	test("an error at a level carries the derived line as its grammar form", () => {
-		const err = asError(route(bareless, "bogus"));
-		expect(err.form).toBe("bareless on | off");
-		// The error's form is the level's usage line minus the command glyph —
-		// one composer feeds both sites, so they cannot drift.
-		expect(usageLine(bareless)).toBe(`Usage: /${err.form}`);
-		const family = asError(route(web, "cookies bogus"));
-		expect(usageLine(web, "cookies")).toBe(`Usage: /${family.form}`);
 	});
 });

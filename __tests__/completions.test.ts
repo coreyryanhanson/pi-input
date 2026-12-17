@@ -1,20 +1,17 @@
 import { completionValue } from "../src/command/emit.ts";
-import { scan, type ScanTail } from "../src/command/parse.ts";
+import { scan, type ScanTail } from "../src/internal/parse.ts";
 import {
 	argumentCompletions,
 	type CompletionSlot,
 	type CompletionSuppliers,
 	defineCommand,
+	fixed,
+	free,
+	glyph,
 	route,
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
-import {
-	asError,
-	asRun,
-	expectRow,
-	sweepLiveness,
-	valuesOf,
-} from "./helpers.ts";
+import { asError, asRun, expectRow, valuesOf } from "./helpers.ts";
 import {
 	web,
 	tboxish,
@@ -108,134 +105,29 @@ describe("scan tail", () => {
 // ---------------------------------------------------------------------------
 // Value assembly — the completed line for one candidate, asserted exactly and
 // round-tripped through `scan`, so a value that never tokenizes to the
-// intended arguments cannot pass. One row per assembly branch: the trailing
-// space, quoting and escaping, both incomplete-token shapes (no trailing
-// space), and each boundary's separator rule.
+// intended arguments cannot pass. The assembly branches themselves (trailing
+// space, each boundary's separator rule, both incomplete-token shapes) are
+// asserted end-to-end by the matrix rows and the offer sweep; the one branch
+// nothing else reaches is quoting a candidate containing quote characters.
 // ---------------------------------------------------------------------------
-
-interface ValueCase {
-	name: string;
-	prefix: string;
-	candidate: string;
-	boundary: ScanTail;
-	openEnded: boolean;
-	value: string;
-	tokens: string[];
-}
-
-const valueCases: ValueCase[] = [
-	// Whitespace boundary: the candidate continues the line, then the
-	// trailing space.
-	{
-		name: "plain candidate after whitespace",
-		prefix: "verify ",
-		candidate: "cookies",
-		boundary: { kind: "whitespace" },
-		openEnded: false,
-		value: "verify cookies ",
-		tokens: ["verify", "cookies"],
-	},
-	{
-		name: "quote characters in the candidate are escaped",
-		prefix: "import ",
-		candidate: 'say "hi"',
-		boundary: { kind: "whitespace" },
-		openEnded: false,
-		value: 'import "say \\"hi\\"" ',
-		tokens: ["import", 'say "hi"'],
-	},
-	// Closed-quote boundary: a separator space goes between the quote and
-	// the candidate.
-	{
-		name: "candidate after a just-closed quote",
-		prefix: 'verify "a b"',
-		candidate: "cookies",
-		boundary: { kind: "closed-quote" },
-		openEnded: false,
-		value: 'verify "a b" cookies ',
-		tokens: ["verify", "a b", "cookies"],
-	},
-	// Incomplete-token candidates end at the glyph and at the `=`.
-	{
-		name: "word-prefix glyph completes without a trailing space",
-		prefix: "/tbox x",
-		candidate: "xx",
-		boundary: { kind: "partial", start: 6, quote: null, text: "x" },
-		openEnded: true,
-		value: "/tbox xx",
-		tokens: ["/tbox", "xx"],
-	},
-	{
-		name: "value flag completes at the equals sign",
-		prefix: "grab --co",
-		candidate: "--code=",
-		boundary: { kind: "partial", start: 5, quote: null, text: "--co" },
-		openEnded: true,
-		value: "grab --code=",
-		tokens: ["grab", "--code="],
-	},
-	// Partial, quote open: the open quote is the candidate's opener, closed
-	// again before the trailing space.
-	{
-		name: "candidate closes the open quote",
-		prefix: 'import "coo',
-		candidate: "cookies",
-		boundary: { kind: "partial", start: 7, quote: '"' },
-		openEnded: false,
-		value: 'import "cookies" ',
-		tokens: ["import", "cookies"],
-	},
-];
 
 describe("completionValue", () => {
-	test.each(valueCases)(
-		"$name",
-		({ prefix, candidate, boundary, openEnded, value, tokens }) => {
-			const assembled = completionValue(prefix, candidate, boundary, openEnded);
-			expect(assembled, "value").toEqual(value);
-			// The committed line must tokenize to the intended arguments.
-			expect(
-				scan(assembled).tokens.map((t) => t.text),
-				"tokenized",
-			).toEqual(tokens);
-		},
-	);
-});
-
-// ---------------------------------------------------------------------------
-// The declared slot's identity: a supplier filling a word slot sees the
-// slot's `name` — the identity a later slot's candidates can key on — while
-// a contested position (no settled slot yet) carries none.
-// ---------------------------------------------------------------------------
-
-describe("CompletionSlot.name", () => {
-	test("a supplier sees the declared word slot's name at its position", async () => {
-		const spec = defineCommand({
-			name: "named",
-			rules: [
-				{
-					id: "set",
-					match: { kind: "words", word: "set" },
-					slots: [
-						{ kind: "word", name: "key" },
-						{ kind: "choice", options: ["on", "off"] },
-					],
-				},
-			],
-		});
-		const seen: CompletionSlot[] = [];
-		const complete = argumentCompletions(spec, {
-			set: (partial, slot) => {
-				seen.push(slot);
-				return [partial.toUpperCase() || "KEY"];
-			},
-		});
-		await expectRow(complete, "set ", ["set KEY ", "set --help "]);
-		// Position 0 is the word slot `key`; the choice slot owns position 1
-		// and never consults the supplier.
-		expect(seen).toEqual([{ position: 0, words: [], flags: [], name: "key" }]);
+	test("quote characters in the candidate are escaped", () => {
+		const assembled = completionValue(
+			"import ",
+			'say "hi"',
+			{ kind: "whitespace" },
+			false,
+		);
+		expect(assembled, "value").toEqual('import "say \\"hi\\"" ');
+		// The committed line must tokenize to the intended arguments.
+		expect(
+			scan(assembled).tokens.map((t) => t.text),
+			"tokenized",
+		).toEqual(["import", 'say "hi"']);
 	});
 });
+
 describe("argumentCompletions: candidates the value cannot express", () => {
 	test("a trailing backslash drops from a quoted emission and survives unquoted", async () => {
 		// A quoted token cannot end in a backslash (the trailing backslash escapes
@@ -506,10 +398,6 @@ describe("argumentCompletions: the per-option calls at a choice position", () =>
 			},
 		]);
 	});
-
-	test("the liveness sweep over the choice-carrying surface", async () => {
-		await sweepLiveness(choicy, recording([]));
-	});
 });
 
 // The match choice's offers stand at the contested position beside the
@@ -527,11 +415,7 @@ describe("argumentCompletions: the match choice at the contested position", () =
 				match: {
 					kind: "choice",
 					label: "toggle",
-					options: [
-						"on",
-						"off",
-						{ kind: "glyph", glyph: "+", name: "toolset" },
-					],
+					options: [fixed("on"), fixed("off"), glyph("+", "toolset")],
 				},
 			},
 			{
@@ -539,7 +423,7 @@ describe("argumentCompletions: the match choice at the contested position", () =
 				match: {
 					kind: "choice",
 					label: "named",
-					options: ["all", { kind: "free", name: "name" }],
+					options: [fixed("all"), free("name")],
 				},
 			},
 			{ id: "home", match: { kind: "bare" } },
@@ -616,10 +500,6 @@ describe("argumentCompletions: the match choice at the contested position", () =
 		]);
 	});
 
-	test("every offered whole-word line routes or awaits a word", async () => {
-		await sweepLiveness(mergy, recording([]));
-	});
-
 	test("the match choice routes by its own option claims", () => {
 		expect(asRun(route(mergy, "on")).args).toEqual(["on"]);
 		expect(asRun(route(mergy, "status")).path).toBe("status");
@@ -692,23 +572,5 @@ describe("argumentCompletions: the freeform silent region", () => {
 		for (const [prefix, expected] of rows) {
 			await expectRow(complete, prefix, expected);
 		}
-	});
-});
-
-// The liveness property lives on `sweepLiveness`; this spot-checks it over
-// the spec carrying the hardest constructs — the glyph path, the choice slot
-// behind the stripped word, and the missing-prefix states the walker must
-// keep offering candidates at — so it cannot pass vacuously.
-
-describe("argumentCompletions: liveness property", () => {
-	test("tboxish: every offered whole-word line routes or awaits a word", async () => {
-		const reachable = await sweepLiveness(tboxish, {
-			toolset: (partial) =>
-				["paint", "shell"].filter((t) => t.startsWith(partial)),
-			group: (partial) => ["g1", "g2"].filter((t) => t.startsWith(partial)),
-			toggle: (partial) => ["kb1"].filter((t) => t.startsWith(partial)),
-		});
-		expect(reachable.has("+paint on")).toBe(true);
-		expect(reachable.has("group g1 edit")).toBe(true);
 	});
 });

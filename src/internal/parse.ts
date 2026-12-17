@@ -1,6 +1,8 @@
 /**
- * The command-argument tokenizer for `pi-input/command` — the whole file is
- * the pi-parity surface.
+ * The command-argument tokenizer for `pi-input` — the whole file is the
+ * pi-parity surface. It lives under `src/internal/`: it is a private
+ * implementation surface of `./command`, not part of the published API —
+ * consumers read tokens only through the completer and the router.
  *
  * Conformance rule: the token texts `scan` yields —
  * `scan(raw).tokens.map((t) => t.text)` — deep-equal pi's
@@ -64,7 +66,7 @@ interface Scan {
 /**
  * Lex a raw argument string into spanned tokens plus the tail state at the
  * raw end. The grammar — quoting, escaping, the recovery of unterminated
- * quotes — is documented in README's Tokenizer grammar section and pinned by
+ * quotes — is documented in the root README's Tokenizer grammar section and pinned by
  * the fixture table in `parse.test.ts`.
  */
 export function scan(raw: string): Scan {
@@ -152,7 +154,6 @@ export function scan(raw: string): Scan {
 		tail = { kind: "closed-quote" };
 		committed = tokens;
 	} else {
-		// `current` is the in-progress token's decode as the loop built it — carry it, don't re-derive.
 		tail = { kind: "partial", start: tokenStart, quote: null, text: current };
 		committed = tokens.slice(0, -1);
 	}

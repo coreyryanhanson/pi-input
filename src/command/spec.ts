@@ -2,7 +2,8 @@
  * The command spec's contract: the declarative types every consumer of the
  * spec — router, completer, renderers, validation — shares, plus the pure
  * helpers over a single rule the walkers agree on. Declaration-time
- * validation lives in `validate.ts`; spec-derived text in `derive.ts`.
+ * validation lives in `validate.ts`; spec-derived text in `derive.ts`; the
+ * route and handler contract the spec feeds in `route.ts`.
  */
 
 /** One option of a choice: a fixed word, a free word that takes supplied
@@ -14,9 +15,7 @@ export type ChoiceOption =
 	| { kind: "free"; name: string }
 	| { kind: "glyph"; glyph: string; name: string };
 
-/** How a rule claims the words remaining at its level. The `choice` arm owns
- * the level's first token: a fixed or glyph option claims its word as a
- * selector does, a free option takes the fallback's seat. The arm carries no
+/** How a rule claims the words remaining at its level. The arm carries no
  * `optional` — absence at a match is no claim, never an unfilled choice. */
 export type Match =
 	| { kind: "words"; word: string }
@@ -65,51 +64,93 @@ export type FlagEntry = Flag | FlagSet;
  * value, so the glyph token joins the payload but not the args. */
 export type Slot =
 	// One free-form word. Required unless `optional`; the handler receives it
-	// in `args` at the slot's index, under the slot's `name`. `requires`
-	// nests the optional slot inside the preceding optional's brackets in the
-	// derived grammar (`[<domain> [<name>]]`) — render only: positional
-	// binding already guarantees a slot fills only after every earlier slot.
-	| { kind: "word"; name: string; optional?: boolean; requires?: number }
-	| ChoiceSlot;
+	// in `args` at the slot's index, under the slot's `name`.
+	{ kind: "word"; name: string; optional?: boolean } | ChoiceSlot;
 
 /** The closed verb set generalized: the value at the slot must fill one of
- * `options` — a fixed word, a free word, or a glyph option. At most one
- * declared choice slot per rule (validation policy), and an optional choice
- * is last — a positional slot cannot be skipped, so an optional choice
- * anywhere but last would leave a following slot indistinguishable from the
- * choice's word. */
+ * `options` — a fixed word, a free word, or a glyph option. At most one per
+ * rule, optional choices last; placement is validation's. */
 export interface ChoiceSlot {
 	kind: "choice";
 	options: readonly ChoiceOption[];
 	optional?: boolean;
-	/** Truly bare input renders the rule's help block instead of the `missing`
-	 * refusal. Declarable only on a words rule whose required prefix is
-	 * non-empty — anywhere else the setting would never answer, and validation
-	 * refuses it as silently ignored. */
-	bareHelp?: true;
 }
 
-export interface Rule {
+/** A rule that nests a verb family: its `words` match claims the level's
+ * first token and the nested rules run — the family rule itself never does,
+ * so it declares no payload. */
+export interface SubRule {
 	id: string;
-	match: Match;
-	/** The positional payload slots, in binding order; default none. The
-	 * derived help grammar renders them (derive.ts), nested
-	 * optionals (`requires`) included; required slots form a prefix, and the
-	 * router refuses a line that leaves one unfilled. */
-	slots?: readonly Slot[];
+	match: Extract<Match, { kind: "words" }>;
+	/** One-line description; fills the help heading's right side. */
+	summary?: string;
+	/** Verb family nested under this rule (may end in a fallback). */
+	sub: Group;
+	// A family rule never runs, so the run fields below are declared
+	// `undefined`-only: declaring one on a family is a type error at the
+	// authoring site, not a silent no-op at run time.
+	slots?: undefined;
+	bareHelp?: undefined;
+	details?: undefined;
+	flags?: undefined;
+	freeform?: undefined;
+}
+
+/** A rule that answers only empty input at its level — the home behavior a
+ * bare `/cmd` line reaches (live status, a menu, or a sole-word tail through
+ * `freeform`). No payload: empty input fills no slot and nests no family. */
+export interface BareRule {
+	id: string;
+	match: Extract<Match, { kind: "bare" }>;
 	/** One-line description; fills the help heading's right side. */
 	summary?: string;
 	details?: readonly string[];
 	flags?: readonly FlagEntry[];
-	/** Freeform tail: after a `--` separator, the raw remainder of the line is
-	 * this field's value — one string, unsplit and undecoded; quoting has
-	 * ended. The label is the grammar token rendered as `… [-- <label>]`,
-	 * `[-- <free text>]` when omitted. Requiredness is the handler's, not the
-	 * router's. */
+	/** The freeform tail: the raw remainder after a `--` separator; the
+	 * contract is the root README's freeform tail section. */
 	freeform?: { label?: string };
-	/** Verb family nested under this rule (may end in a fallback). */
-	sub?: Group;
+	// Empty input fills no slot and nests no family, and a bare rule is
+	// itself the bare answer, so the fields below are declared `undefined`-
+	// only: declaring one on a bare rule is a type error at the authoring
+	// site, not a silent no-op at run time.
+	slots?: undefined;
+	bareHelp?: undefined;
+	sub?: undefined;
 }
+
+/** A rule that claims committed words and runs its own payload: every
+ * non-bare match — a `words` selector without a family, a `word-prefix`
+ * glyph, a `choice` match, a `fallback` — binding the payload through
+ * `slots`. A leaf nests no family. */
+export interface LeafRule {
+	id: string;
+	match: Exclude<Match, { kind: "bare" }>;
+	/** The positional payload slots, in binding order; default none. The
+	 * derived help grammar renders them (derive.ts); required slots form a
+	 * prefix, and the router refuses a line that leaves one unfilled. */
+	slots?: readonly Slot[];
+	/** Truly bare input renders the rule's help block instead of the `missing`
+	 * refusal; declarable only where it can answer, which validation pins. */
+	bareHelp?: true;
+	/** One-line description; fills the help heading's right side. */
+	summary?: string;
+	details?: readonly string[];
+	flags?: readonly FlagEntry[];
+	/** The freeform tail: the raw remainder after a `--` separator; the
+	 * contract is the root README's freeform tail section. */
+	freeform?: { label?: string };
+	// A leaf runs its own payload, so nesting a family on a leaf is a type
+	// error at the authoring site, not a silent no-op at run time.
+	sub?: undefined;
+}
+
+/** The rule's role union: which fields a rule may declare follows from the
+ * role it plays, and each arm states it — a family rule never runs, a bare
+ * rule answers empty input, a leaf claims and runs. Every field the arms
+ * share reads as `undefined` on the arms that forbid it, so the walkers read
+ * a `Rule` uniformly and a mismatched declaration is a type error at the
+ * authoring site. */
+export type Rule = SubRule | BareRule | LeafRule;
 
 /** The shape a rule's `sub` shares with the root command: routing, help and
  * reserved-literal derivation all read it; only the root carries a `name`. */
@@ -122,109 +163,6 @@ export interface Group {
 export interface Command extends Group {
 	name: string;
 }
-
-// ---------------------------------------------------------------------------
-// Authoring shapes: what `defineCommand`/`defineGroup` accept
-// ---------------------------------------------------------------------------
-
-/** Widens a reader shape into its authoring shape: a choice arm's `options`
- * accepts a bare `string` as the fixed option naming it. The match's other
- * arms and the slot's word arm carry no `options` and pass through verbatim,
- * keeping their `kind` literals for the path derivation. */
-type WidenChoiceOptions<T> = T extends { options: readonly ChoiceOption[] }
-	? Omit<T, "options"> & { options: readonly (ChoiceOption | string)[] }
-	: T;
-
-export type MatchInput = WidenChoiceOptions<Match>;
-
-export type SlotInput = WidenChoiceOptions<Slot>;
-
-export type RuleInput = Omit<Rule, "slots" | "sub" | "match"> & {
-	match: MatchInput;
-	slots?: readonly SlotInput[];
-	sub?: GroupInput;
-};
-
-export type GroupInput = Omit<Group, "rules"> & {
-	rules: readonly RuleInput[];
-};
-
-export type CommandInput = GroupInput & { name: string };
-
-// ---------------------------------------------------------------------------
-// Route, handlers, notices
-// ---------------------------------------------------------------------------
-
-/** Flag names are without the leading `--`. A bool flag maps to `true`; a
- * value flag maps to its value without the `=` (`--code=abc` maps to `abc`). */
-export type Flags = ReadonlyMap<string, string | true>;
-
-export type ErrorReason =
-	| "unknown-flag"
-	| "unclaimed-tail"
-	| "missing-value"
-	| "empty-value"
-	| "arity"
-	// Under-supply: a required slot's word is absent (`arity` is
-	// over-supply only — the two refusals never share a sentence).
-	| "missing"
-	| "enum"
-	| "exclusive"
-	| "incomplete-glyph"
-	| "unknown-input"
-	| "reserved";
-
-/** The payload a run's handler receives: the leaf path it is bound to, the
- * positional `args`, the resolved `flags`, and the freeform tail. One
- * definition for the run arm of `Route` and `Handler`'s input, so the two
- * cannot drift and `dispatch` forwards the route's payload whole. */
-export interface HandlerInput<Path = string> {
-	path: Path;
-	args: string[];
-	flags: Flags;
-	/** The freeform tail: `undefined` unless the line carried a `--`
-	 * separator and the running rule declares `freeform` — the raw
-	 * remainder, `""` when the tail is empty. Requiredness is the
-	 * handler's, not the router's. */
-	text: string | undefined;
-}
-
-/** Run routes carry the leaf path; error routes carry the route-form path of
- * the rejecting site — the rule's path when a rule rejected the input
- * (`cookies/remove`), the level's when no rule claimed it (`""` at the command
- * root) — so callers overriding the wording can rebuild the pointer and branch
- * per family, and the rejecting rule's grammar form (`formOf`) when a rule
- * claimed, the level's when none did, so they can rebuild the usage sentence
- * too. */
-export type Route<RunPath = string> =
-	| ({ kind: "run" } & HandlerInput<RunPath>)
-	| {
-			kind: "help";
-			/** The matched level's route path (`""` at the command root), so a
-			 * caller overriding the wording can re-render the right block with
-			 * `helpText` and branch per family. */
-			path: string;
-			message: string;
-			level: "info";
-	  }
-	| {
-			kind: "error";
-			path: string;
-			reason: ErrorReason;
-			/** The grammar form of the rejecting site: the rejecting rule's own
-			 * grammar form when a rule rejected the input; the level's derived
-			 * usage line (address plus the contributing rules' forms, pipe-joined)
-			 * when none claimed it (`unknown-input`, `reserved`, flags-only
-			 * `unknown-flag`, an unclaimed tail at the epilogue). */
-			form: string;
-			message: string;
-			level: "error";
-	  };
-
-export type Handler<Ctx, Path = string> = (
-	ctx: Ctx,
-	input: HandlerInput<Path>,
-) => Promise<void>;
 
 /** The word or prefix a rule's match claims, `undefined` for fallback and
  * bare rules — the string validation checks for emptiness and `--` clashes. */
@@ -247,12 +185,6 @@ export function slotsOf(rule: Rule): readonly Slot[] {
 		];
 	}
 	return rule.slots ?? [];
-}
-
-/** How many payload words the rule accepts beyond its selector word: the
- * slot count the accessor materialises. */
-export function positionalRoom(rule: Rule): number {
-	return slotsOf(rule).length;
 }
 
 /** How many leading slots are required — the payload minimum the judge
@@ -290,11 +222,20 @@ export function flagsOf(entry: FlagEntry): readonly Flag[] {
 	return entry.kind === "set" ? entry.flags : [entry];
 }
 
-/** Maps one authored option to its reader shape: a bare string is the fixed
- * option naming it; a declared option passes through. The one normalizer the
- * boundary walk and the classifier's authored-spelling wrapper share. */
-export function normalizeOption(option: ChoiceOption | string): ChoiceOption {
-	return typeof option === "string" ? { kind: "fixed", word: option } : option;
+/** The choice-option constructors: the ergonomic spelling of the common
+ * declarations. `fixed("on")` builds `{ kind: "fixed", word: "on" }`, and
+ * likewise for the other arms — the object literal remains the canonical
+ * form. */
+export function fixed(word: string): ChoiceOption {
+	return { kind: "fixed", word };
+}
+
+export function free(name: string): ChoiceOption {
+	return { kind: "free", name };
+}
+
+export function glyph(glyph: string, name: string): ChoiceOption {
+	return { kind: "glyph", glyph, name };
 }
 
 /** The one three-test order the route shares, over committed values: a value
@@ -349,14 +290,13 @@ export function glyphOptionOf(
  * `undefined` in answers `undefined` out, the absence passed through rather
  * than a sentinel, so a handler reads the unfilled slot as `args[index]`
  * (`string | undefined` under `noUncheckedIndexedAccess`) and passes it
- * uncast. Accepts the authored spelling through `normalizeOption`, so a
- * handler passes its option constant as it authored it. */
+ * uncast. */
 export function optionOf(
 	value: string | undefined,
-	choice: { options: readonly (ChoiceOption | string)[] },
+	choice: { options: readonly ChoiceOption[] },
 ): string | undefined {
 	if (value === undefined) return undefined;
-	const filled = classifyOption(value, choice.options.map(normalizeOption));
+	const filled = classifyOption(value, choice.options);
 	if (filled === undefined) return undefined;
 	const { option } = filled;
 	return option.kind === "fixed" ? option.word : option.name;

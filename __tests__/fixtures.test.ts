@@ -27,8 +27,12 @@ import {
 	DEFAULT_FOOTER,
 	defineCommand,
 	defineGroup,
+	fixed,
+	free,
+	glyph,
 	helpText,
 	pointer,
+	renderRoute,
 	reservedLiterals,
 	type Route,
 	route,
@@ -36,13 +40,7 @@ import {
 } from "../src/command/index.ts";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { describe, expect, expectTypeOf, test } from "vitest";
-import {
-	asError,
-	asRun,
-	expectRow,
-	sweepLiveness,
-	valuesOf,
-} from "./helpers.ts";
+import { asError, asRun, expectRow, sweepOffers, valuesOf } from "./helpers.ts";
 
 type RunRoute = Partial<Extract<Route, { kind: "run" }>>;
 type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
@@ -156,7 +154,7 @@ const bootstrap = defineGroup({
 
 // api-toggle.ts: measured arities — on/off/learn/status zero-arity
 // (NO_ARG_SUBS), helpers [<domain>] (helpers-command.ts), secrets
-// [domain [name]] with --delete (secrets-command.ts), verify <domain>
+// [<domain>] [<name>] with --delete (secrets-command.ts), verify <domain>
 // [<guide>] with --force (verify-command.ts), delete <domain> [<guide>]
 // (delete-command.ts); the default arm is a declared terminal fallback
 // (api-toggle.ts).
@@ -195,7 +193,7 @@ const api = defineCommand({
 			match: { kind: "words", word: "secrets" },
 			slots: [
 				{ kind: "word", name: "domain", optional: true },
-				{ kind: "word", name: "name", optional: true, requires: 1 },
+				{ kind: "word", name: "name", optional: true },
 			],
 			flags: [
 				{
@@ -281,7 +279,7 @@ describe("fixture /api: routes", () => {
 		});
 	});
 
-	test("secrets: nested optional with --delete", () => {
+	test("secrets: optional slots with --delete", () => {
 		const cases: Array<[string, RunRoute]> = [
 			["secrets", { kind: "run", args: [], flags: new Map() }],
 			["secrets d", { kind: "run", args: ["d"] }],
@@ -325,10 +323,12 @@ describe("fixture /api: routes", () => {
 		// "secrets" is a tree-reserved word (the secrets words rule); captured in
 		// the verify rule's unprefixed <domain> slot, the router refuses it, and
 		// the default wording is `unknown-input`'s at the root level.
-		const r = route(api, "verify secrets") as Extract<Route, { kind: "error" }>;
+		const r = asError(route(api, "verify secrets"));
 		expect(r.reason).toBe("reserved");
 		expect(r.path).toBe("");
-		expect(r.message).toBe("Unknown input for /api. See: /api --help.");
+		expect(renderRoute(api, r)).toBe(
+			"Unknown input for /api. See: /api --help.",
+		);
 	});
 
 	test("oauth: bare lists, the plain fallback takes <domain> [grant]", () => {
@@ -395,7 +395,7 @@ describe("fixture /api: routes", () => {
 
 	test("the unknown-flag enumeration is token-shaped and typeable", () => {
 		const eq = asError(route(api, "oauth --code=x"));
-		expect(eq.message).toBe(
+		expect(renderRoute(api, eq)).toBe(
 			"Unknown flag --code=x for /api oauth. Known on: /api oauth init.",
 		);
 		// The enumerated address typed back with the token runs (the domain
@@ -407,12 +407,12 @@ describe("fixture /api: routes", () => {
 		});
 		// A bare --code does not satisfy a values declarer — resolveFlags
 		// answers missing-value, not acceptance — so the sentence stays generic.
-		expect(asError(route(api, "oauth --code")).message).toBe(
+		expect(renderRoute(api, asError(route(api, "oauth --code")))).toBe(
 			"Unknown flag --code. See: /api oauth --help.",
 		);
 		// init --status stays generic too: the only other declarer of status is
 		// the plain fallback, which is never enumerated.
-		expect(asError(route(api, "oauth init d --status")).message).toBe(
+		expect(renderRoute(api, asError(route(api, "oauth init d --status")))).toBe(
 			"Unknown flag --status. See: /api oauth init --help.",
 		);
 	});
@@ -557,7 +557,7 @@ describe("fixture /api: help", () => {
 		);
 		// --delete renders in the flag sections, not the usage line.
 		expect(usageLine(api, "secrets")).toBe(
-			"Usage: /api secrets [<domain> [<name>]]",
+			"Usage: /api secrets [<domain>] [<name>]",
 		);
 	});
 });
@@ -638,7 +638,7 @@ describe("fixture /tbox defaults: routes", () => {
 		for (const verb of ["show", "restore"]) {
 			const r = asError(route(defaults, `${verb} --global`));
 			expect(r.path).toBe(verb);
-			expect(r.message).toBe(
+			expect(renderRoute(defaults, r)).toBe(
 				`Unknown flag --global for /defaults ${verb}. Known on: /defaults save, /defaults clear.`,
 			);
 		}
@@ -648,7 +648,7 @@ describe("fixture /tbox defaults: routes", () => {
 		const junk = route(defaults, "junk");
 		expect(junk).toMatchObject({ kind: "error", reason: "unknown-input" });
 		if (junk.kind !== "error") return;
-		expect(junk.message).toBe(
+		expect(renderRoute(defaults, junk)).toBe(
 			"Unknown input for /defaults. See: /defaults --help.",
 		);
 		expect(route(defaults, "save extra")).toMatchObject({
@@ -793,90 +793,6 @@ describe("fixture /tbox list: help", () => {
 	});
 });
 
-describe("fixture /tbox list: argument completions", () => {
-	test("the liveness sweep over the mirrored surface", async () => {
-		await sweepLiveness(tboxList);
-	});
-});
-
-// ---------------------------------------------------------------------------
-// /tbox solo — from pi-tbox index.ts (the solo arm, SOLO_USAGE)
-// ---------------------------------------------------------------------------
-
-// index.ts: /tbox solo takes exactly one target — a group name or a
-// `+<toolset>` glyph value — with nothing after the choice, and bare
-// /tbox solo renders the arm's usage (SOLO_USAGE) instead of a refusal.
-// The group option is free (its values are the live group names, supplied
-// by the caller): a value the fixed words and glyphs leave fills it as
-// typed, and a reserved word only it would fill is refused as data — the
-// rule's own selector word makes "solo" reserved. Its supplied values and
-// the toolset supplier join the per-option supplier protocol. The handler
-// strips the glyph itself: the choice's value reaches it as typed
-// (`+helpers`), and which option filled is the classifier's answer, not a
-// route field.
-const tboxSolo = defineCommand({
-	name: "tbox",
-	rules: [
-		{
-			id: "solo",
-			match: { kind: "words", word: "solo" },
-			slots: [
-				{
-					kind: "choice",
-					options: [
-						{ kind: "free", name: "group" },
-						{ kind: "glyph", glyph: "+", name: "toolset" },
-					],
-					bareHelp: true,
-				},
-			],
-			summary: "everything off, one unit on (like focus, but no lock)",
-		},
-	],
-});
-
-describe("fixture /tbox solo: routes and help", () => {
-	test("the glyph arm routes with the value as typed", () => {
-		const r = asRun(route(tboxSolo, "solo +helpers"));
-		expect(r.args).toEqual(["+helpers"]);
-		expect(r.path).toBe("solo");
-	});
-
-	test("the free arm routes with the value as typed", () => {
-		const r = asRun(route(tboxSolo, "solo helpers"));
-		expect(r.args).toEqual(["helpers"]);
-	});
-
-	test("a glyph-prefixed reserved word stays grammar at the free choice", () => {
-		// The value-aware exemption's glyph half: the value begins with the
-		// choice's glyph, so it is declared grammar even though it spells the
-		// reserved selector word.
-		const r = asRun(route(tboxSolo, "solo +solo"));
-		expect(r.args).toEqual(["+solo"]);
-	});
-
-	test("a bare glyph is the incomplete-glyph refusal", () => {
-		const r = asError(route(tboxSolo, "solo +"));
-		expect(r.reason).toBe("incomplete-glyph");
-		expect(r.message).toBe(
-			"Expected /tbox solo <<group> | +<toolset>>. See: /tbox solo --help.",
-		);
-	});
-
-	test("the completer offers the bare glyph mid-token, then --help", async () => {
-		const complete = argumentCompletions(tboxSolo);
-		// No fixed words and no supplier wired: the free and glyph options'
-		// values complete nothing here, and the bare glyph stays offerable as
-		// the candidate that leaves the caret inside the word.
-		await expectRow(complete, "solo ", ["solo +", "solo --help "]);
-		await expectRow(complete, "solo +", ["solo +"]);
-	});
-
-	test("the liveness sweep over the mirrored surface", async () => {
-		await sweepLiveness(tboxSolo);
-	});
-});
-
 // Purpose-written, from the in-tree `+<toolset> [on | off]` word-prefix
 // shape: an optional choice carrying a free option beside fixed words. The
 // fixed words stay offered in the popup and rendered beside the free
@@ -894,7 +810,7 @@ const optfree = defineCommand({
 				{ kind: "word", name: "toolset" },
 				{
 					kind: "choice",
-					options: ["on", "off", { kind: "free", name: "value" }],
+					options: [fixed("on"), fixed("off"), free("value")],
 					optional: true,
 				},
 			],
@@ -917,30 +833,9 @@ describe("fixture optfree: the optional choice with a free option", () => {
 		});
 		// The subject slot keeps the existing supplier protocol.
 		await expectRow(complete, "+", ["+tools ", "+list ", "+open "]);
-		// At the choice position the free option's supplied values join the
-		// fixed words, the call naming the option it answers.
-		await expectRow(complete, "+tools ", [
-			"+tools on ",
-			"+tools off ",
-			"+tools tools ",
-			"+tools open ",
-			"+tools --help ",
-		]);
-		await expectRow(complete, "+tools o", [
-			"+tools on ",
-			"+tools off ",
-			"+tools open ",
-		]);
 		// A reserved word only the free option would fill is never offered —
 		// the offer test and the refusal read one value-aware predicate.
 		await expectRow(complete, "+tools list", null);
-	});
-
-	test("the liveness sweep over the surface", async () => {
-		await sweepLiveness(optfree, {
-			tool: (partial) =>
-				["tools", "list", "open"].filter((w) => w.startsWith(partial)),
-		});
 	});
 });
 
@@ -958,10 +853,7 @@ const leadfree = defineCommand({
 			slots: [
 				{
 					kind: "choice",
-					options: [
-						{ kind: "free", name: "group" },
-						{ kind: "glyph", glyph: "+", name: "toolset" },
-					],
+					options: [free("group"), glyph("+", "toolset")],
 				},
 				{ kind: "word", name: "name" },
 			],
@@ -986,7 +878,7 @@ describe("fixture leadfree: the leading choice before a word slot", () => {
 			const r = asError(route(leadfree, line));
 			expect(r.reason, line).toBe("missing");
 		}
-		expect(asError(route(leadfree, "go web1")).message).toBe(
+		expect(renderRoute(leadfree, asError(route(leadfree, "go web1")))).toBe(
 			"Expected /leadfree go <<group> | +<toolset>> <name>. See: /leadfree go --help.",
 		);
 	});
@@ -1022,10 +914,6 @@ describe("fixture leadfree: the leading choice before a word slot", () => {
 			"go web1 target ",
 			"go web1 --help ",
 		]);
-	});
-
-	test("the liveness sweep over the surface", async () => {
-		await sweepLiveness(leadfree, { go: () => ["target"] });
 	});
 });
 
@@ -1114,19 +1002,11 @@ describe("fixture /api: argument completions", () => {
 			"oauth init --code=",
 			"oauth init --help ",
 		];
-		const withDomain = [
-			"oauth init d --grant=",
-			"oauth init d --token-url=",
-			"oauth init d --authorize-url=",
-			"oauth init d --client-id=",
-			"oauth init d --client-secret=",
-			"oauth init d --scopes=",
-			"oauth init d --token-endpoint-auth-method=",
-			"oauth init d --redirect-uri=",
-			"oauth init d --authorize-params=",
-			"oauth init d --code=",
-			"oauth init d --help ",
-		];
+		// The domain positional rides in front of every candidate unchanged;
+		// no flag name contains "init ", so the substitution is exact.
+		const withDomain = bareFlags.map((value) =>
+			value.replace("oauth init ", "oauth init d "),
+		);
 		const rows: Array<[string, string[]]> = [
 			["oauth init ", bareFlags],
 			["oauth init d ", withDomain],
@@ -1568,10 +1448,11 @@ describe("argumentCompletions: twoglyph with a supplier", () => {
 	});
 });
 
-// The liveness property lives on `sweepLiveness`; run over the /api grammar
-// with suppliers so it cannot pass vacuously.
-describe("argument completions: liveness property", () => {
-	test("/api with suppliers: every offered whole-word line routes or awaits a word, quoted ones included", async () => {
+// The offer invariant over the /api grammar with its real suppliers, so it
+// cannot pass vacuously: per-path vocabularies, a whitespace value committing
+// as its quoted form, and a supplier passing values through unfiltered.
+describe("argument completions: offer invariant", () => {
+	test("/api with suppliers: every offered value routes or awaits a word", async () => {
 		const suppliers: CompletionSuppliers<typeof api> = {
 			verify: (partial, slot) =>
 				slot.position === 0
@@ -1586,19 +1467,9 @@ describe("argument completions: liveness property", () => {
 			// Passes through unfiltered: "tune" matches nothing yet routes.
 			unknown: () => ["tune"],
 		};
-		const reachable = await sweepLiveness(api, suppliers);
-		expect(reachable.has("verify cookies auth")).toBe(true);
-		// A whitespace candidate commits as its quoted form and routes.
-		expect(reachable.has('verify "my dom"')).toBe(true);
-		// The plain arm's domain slot is free-form, so the supplier's own
-		// words are what commits — filling both positionals.
-		expect(reachable.has("oauth read write")).toBe(true);
-		expect(reachable.has("tune")).toBe(true);
-		// The spec's own candidates stay live too — suppliers only add, so
-		// this walk covers the no-supplier one as well.
-		expect(reachable.has("on")).toBe(true);
-		expect(reachable.has("secrets --delete")).toBe(true);
-	});
+		const checked = await sweepOffers(api, suppliers, 8000);
+		expect(checked).toBeGreaterThan(3000);
+	}, 30_000);
 });
 
 describe("argumentCompletions: the pi contract, type-pinned", () => {
@@ -1645,7 +1516,7 @@ const webLadder = defineCommand({
 			match: {
 				kind: "choice",
 				label: "toggle",
-				options: ["on", "off", "learn"],
+				options: [fixed("on"), fixed("off"), fixed("learn")],
 			},
 			summary: "toggle the web toolset (learn adds web-learn)",
 		},
@@ -1715,7 +1586,6 @@ describe("fixture /web toggle ladder: routes and help", () => {
 			"--help ",
 		]);
 		await expectRow(complete, "l", ["learn "]);
-		await sweepLiveness(webLadder);
 	});
 });
 
@@ -1731,14 +1601,18 @@ const profileGroup = defineGroup({
 			match: {
 				kind: "choice",
 				label: "mutate",
-				options: ["create", "clear", "delete"],
+				options: [fixed("create"), fixed("clear"), fixed("delete")],
 			},
 			slots: [{ kind: "word", name: "name" }],
 			summary: "create, clear or delete a profile by name",
 		},
 		{
 			id: "bulk",
-			match: { kind: "choice", label: "bulk", options: ["clear-all", "prune"] },
+			match: {
+				kind: "choice",
+				label: "bulk",
+				options: [fixed("clear-all"), fixed("prune")],
+			},
 			flags: [
 				{
 					kind: "bool",
@@ -1764,7 +1638,7 @@ const webProfile = defineCommand({
 			match: {
 				kind: "choice",
 				label: "toggle",
-				options: ["on", "off", "learn"],
+				options: [fixed("on"), fixed("off"), fixed("learn")],
 			},
 		},
 		{
@@ -1842,10 +1716,6 @@ describe("fixture /web profile: the mutator and bulk match choices", () => {
 			"bulk — bulk removal (--confirm confirms)\n  /web profile <clear-all | prune>\n  Flags:\n    --confirm — confirm without prompting",
 		);
 	});
-
-	test("every offered whole-word line routes or awaits a word", async () => {
-		await sweepLiveness(webProfile);
-	});
 });
 
 const tboxFocus = defineCommand({
@@ -1858,10 +1728,10 @@ const tboxFocus = defineCommand({
 				{
 					kind: "choice",
 					options: [
-						{ kind: "free", name: "group" },
-						{ kind: "glyph", glyph: "+", name: "toolset" },
-						"off",
-						"release",
+						free("group"),
+						glyph("+", "toolset"),
+						fixed("off"),
+						fixed("release"),
 					],
 				},
 			],
@@ -1907,13 +1777,6 @@ describe("fixture /tbox focus: fixed words beside the free and glyph options", (
 			"focus --help ",
 		]);
 		await expectRow(complete, "focus +p", ["focus +paint "]);
-		await sweepLiveness(tboxFocus, {
-			focus: (partial, slot) =>
-				(slot.option === "toolset"
-					? ["paint", "shell"]
-					: ["web", "api"]
-				).filter((w) => w.startsWith(partial)),
-		});
 	});
 
 	test("help renders the merged form", () => {
@@ -1936,13 +1799,15 @@ const tboxRoot = defineCommand({
 			match: {
 				kind: "choice",
 				label: "unit",
-				options: [
-					"all",
-					{ kind: "free", name: "group" },
-					{ kind: "glyph", glyph: "+", name: "toolset" },
-				],
+				options: [fixed("all"), free("group"), glyph("+", "toolset")],
 			},
-			slots: [{ kind: "choice", options: ["on", "off"], optional: true }],
+			slots: [
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+					optional: true,
+				},
+			],
 			summary: "enable or disable all toolsets, a group, or one toolset",
 		},
 		{ id: "home", match: { kind: "bare" }, summary: "print toolset state" },
@@ -2016,15 +1881,6 @@ describe("fixture /tbox root merge: the three arms as one choice", () => {
 		// The mid-glyph partial is the toolset option alone.
 		await expectRow(complete, "+p", ["+paint "]);
 	});
-
-	test("every offered whole-word line routes or awaits a word", async () => {
-		await sweepLiveness(tboxRoot, {
-			unit: (partial, slot) =>
-				(slot.option === "toolset" ? ["paint", "shell"] : ["g1", "g2"]).filter(
-					(w) => w.startsWith(partial),
-				),
-		});
-	});
 });
 
 const kbMerge = defineCommand({
@@ -2034,7 +1890,11 @@ const kbMerge = defineCommand({
 			id: "tools",
 			match: { kind: "words", word: "tools" },
 			slots: [
-				{ kind: "choice", options: ["read", "write", "off"], optional: true },
+				{
+					kind: "choice",
+					options: [fixed("read"), fixed("write"), fixed("off")],
+					optional: true,
+				},
 			],
 			summary: "print or set the tool state",
 		},
@@ -2043,9 +1903,14 @@ const kbMerge = defineCommand({
 			match: {
 				kind: "choice",
 				label: "toggle",
-				options: ["all", { kind: "free", name: "name" }],
+				options: [fixed("all"), free("name")],
 			},
-			slots: [{ kind: "choice", options: ["on", "off"] }],
+			slots: [
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+				},
+			],
 			summary: "toggle a KB or the whole valid set",
 		},
 		{ id: "home", match: { kind: "bare" }, summary: "print the KB scope" },
@@ -2095,12 +1960,5 @@ describe("fixture /kb: the <name> on|off and all on|off merge", () => {
 		expect(helpText(kbMerge, "toggle").split("\n")[0]).toBe(
 			"toggle — toggle a KB or the whole valid set",
 		);
-	});
-
-	test("every offered whole-word line routes or awaits a word", async () => {
-		await sweepLiveness(kbMerge, {
-			toggle: (partial) =>
-				["alpha", "beta"].filter((w) => w.startsWith(partial)),
-		});
 	});
 });

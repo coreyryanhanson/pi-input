@@ -1,8 +1,17 @@
-import { defineCommand, defineGroup } from "../src/command/index.ts";
+import {
+	defineCommand,
+	defineGroup,
+	fixed,
+	free,
+	glyph,
+} from "../src/command/index.ts";
+
+// Engine fixtures for the route/help/completion suites; the consumer
+// grammars live in `fixtures.test.ts`.
 
 // Main engine fixture: /web with two verb families.
 
-export const cookies = defineGroup({
+const cookies = defineGroup({
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
 		{
@@ -63,7 +72,7 @@ export const cookies = defineGroup({
 	],
 });
 
-export const profile = defineGroup({
+const profile = defineGroup({
 	rules: [
 		{ id: "home", match: { kind: "bare" } },
 		{
@@ -157,7 +166,11 @@ export const web = defineCommand({
 			id: "install",
 			match: { kind: "words", word: "install" },
 			slots: [
-				{ kind: "choice", options: ["chromium", "firefox"], optional: true },
+				{
+					kind: "choice",
+					options: [fixed("chromium"), fixed("firefox")],
+					optional: true,
+				},
 			],
 			summary: "install a browser",
 		},
@@ -205,7 +218,11 @@ export const tboxish = defineCommand({
 			match: { kind: "word-prefix", prefix: "+" },
 			slots: [
 				{ kind: "word", name: "toolset" },
-				{ kind: "choice", options: ["on", "off"], optional: true },
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+					optional: true,
+				},
 			],
 		},
 		{
@@ -213,7 +230,11 @@ export const tboxish = defineCommand({
 			match: { kind: "words", word: "group" },
 			slots: [
 				{ kind: "word", name: "name" },
-				{ kind: "choice", options: ["edit", "remove"], optional: true },
+				{
+					kind: "choice",
+					options: [fixed("edit"), fixed("remove")],
+					optional: true,
+				},
 			],
 		},
 		{
@@ -221,7 +242,11 @@ export const tboxish = defineCommand({
 			match: { kind: "fallback" },
 			slots: [
 				{ kind: "word", name: "group" },
-				{ kind: "choice", options: ["on", "off"], optional: true },
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+					optional: true,
+				},
 			],
 		},
 	],
@@ -237,7 +262,12 @@ export const kbish = defineCommand({
 		{
 			id: "all",
 			match: { kind: "words", word: "all" },
-			slots: [{ kind: "choice", options: ["on", "off"] }],
+			slots: [
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+				},
+			],
 			summary: "toggle all KBs",
 		},
 		{
@@ -245,7 +275,10 @@ export const kbish = defineCommand({
 			match: { kind: "fallback" },
 			slots: [
 				{ kind: "word", name: "name" },
-				{ kind: "choice", options: ["on", "off"] },
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+				},
 			],
 		},
 	],
@@ -303,7 +336,7 @@ export const glyphish = defineCommand({
 			slots: [
 				{
 					kind: "choice",
-					options: ["all", { kind: "glyph", glyph: "+", name: "toolset" }],
+					options: [fixed("all"), glyph("+", "toolset")],
 				},
 			],
 		},
@@ -324,7 +357,10 @@ export const freeish = defineCommand({
 			id: "solo",
 			match: { kind: "words", word: "solo" },
 			slots: [
-				{ kind: "choice", options: ["all", { kind: "free", name: "group" }] },
+				{
+					kind: "choice",
+					options: [fixed("all"), free("group")],
+				},
 			],
 		},
 		{ id: "list", match: { kind: "words", word: "list" } },
@@ -332,7 +368,7 @@ export const freeish = defineCommand({
 });
 
 // The bare-input help setting: truly bare input renders the rule's own help
-// block instead of the missing refusal — the /tbox solo shape.
+// block instead of the missing refusal.
 
 export const soloCmd = defineCommand({
 	name: "solo",
@@ -343,10 +379,10 @@ export const soloCmd = defineCommand({
 			slots: [
 				{
 					kind: "choice",
-					options: ["all", { kind: "glyph", glyph: "+", name: "toolset" }],
-					bareHelp: true,
+					options: [fixed("all"), glyph("+", "toolset")],
 				},
 			],
+			bareHelp: true,
 			details: ["Everything off, one unit on."],
 			flags: [{ kind: "bool", name: "quiet", description: "suppress output" }],
 		},
@@ -366,7 +402,10 @@ export const tailish = defineCommand({
 			match: { kind: "words", word: "set" },
 			slots: [
 				{ kind: "word", name: "key" },
-				{ kind: "choice", options: ["on", "off"] },
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+				},
 			],
 		},
 	],
@@ -462,7 +501,11 @@ export const sendish = defineCommand({
 			match: { kind: "words", word: "send" },
 			slots: [
 				{ kind: "word", name: "target" },
-				{ kind: "choice", options: ["on", "off"], optional: true },
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off")],
+					optional: true,
+				},
 			],
 			freeform: { label: "<note>" },
 		},
@@ -536,11 +579,7 @@ export const choicy = defineCommand({
 			slots: [
 				{
 					kind: "choice",
-					options: [
-						"on",
-						{ kind: "free", name: "value" },
-						{ kind: "glyph", glyph: "+", name: "toolset" },
-					],
+					options: [fixed("on"), free("value"), glyph("+", "toolset")],
 				},
 				{ kind: "word", name: "name" },
 			],

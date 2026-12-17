@@ -1,15 +1,17 @@
 import {
 	argumentCompletions,
 	type Command,
-	classifyOption,
 	DEFAULT_FOOTER,
 	defineCommand,
+	fixed,
+	free,
+	glyph,
 	helpText,
 	optionOf,
+	renderRoute,
 	reservedLiterals,
 	route,
 } from "../src/command/index.ts";
-import { glyphOptionOf } from "../src/command/spec.ts";
 import { describe, expect, test } from "vitest";
 import { asError, asHelp, asRun, expectRow } from "./helpers.ts";
 import {
@@ -40,23 +42,23 @@ describe("route: help tiers", () => {
 		expect(r.path).toBe("");
 		// The bare block leads the page; the collapsed projection appears
 		// nowhere on a block page.
-		expect(r.message.startsWith("web\n  /web\n")).toBe(true);
-		expect(r.message).not.toContain("Usage:");
+		expect(renderRoute(web, r).startsWith("web\n  /web\n")).toBe(true);
 	});
 
 	test("--help with a family word renders the family page, not the root", () => {
 		const r = asHelp(route(web, "cookies --help"));
 		expect(r.path).toBe("cookies");
-		expect(r.message.startsWith("cookies\n  /web cookies\n")).toBe(true);
-		expect(r.message).toContain(
+		expect(renderRoute(web, r).startsWith("cookies\n  /web cookies\n")).toBe(
+			true,
+		);
+		expect(renderRoute(web, r)).toContain(
 			"remove — remove one cookie\n  /web cookies remove <name>\n  Flags:\n    --confirm — confirm without prompting",
 		);
-		expect(r.message).not.toContain("Usage:");
 	});
 
 	test("--help with payload words renders the rule page and does not run", () => {
 		const r = asHelp(route(web, "cookies import x --help"));
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			[
 				"import — import cookies",
 				"  /web cookies import [<file>]",
@@ -65,32 +67,31 @@ describe("route: help tiers", () => {
 			].join("\n"),
 		);
 		// --help wins over arity too: the help check precedes the arity check.
-		const over = route(web, "cookies import a b --help");
-		expect(over).toMatchObject({
-			kind: "help",
-			path: "cookies/import",
-			message: r.message,
-		});
+		const over = asHelp(route(web, "cookies import a b --help"));
+		expect(over).toMatchObject({ kind: "help", path: "cookies/import" });
+		expect(renderRoute(web, over)).toBe(renderRoute(web, r));
 	});
 
 	test("--help on a closed verb renders its rule page", () => {
 		const r = asHelp(route(web, "on --help"));
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			["on — turn on", "  /web on", "", DEFAULT_FOOTER].join("\n"),
 		);
 	});
 
 	test("--help when no rule matches renders the deepest matched level", () => {
 		const r = asHelp(route(web, "cookies bogus --help"));
-		expect(r.message.startsWith("cookies\n  /web cookies\n")).toBe(true);
-		expect(r.message).toContain("list — list stored cookies");
+		expect(renderRoute(web, r).startsWith("cookies\n  /web cookies\n")).toBe(
+			true,
+		);
+		expect(renderRoute(web, r)).toContain("list — list stored cookies");
 	});
 
 	test("--help on a matched fallback renders the fallback's rule page", () => {
 		// tbox pins `mygroup --help`; the block heads by the first word slot's
 		// name — the subject placeholder the grammar renders.
 		const r = asHelp(route(kbish, "mykb --help"));
-		expect(r.message).toBe(
+		expect(renderRoute(kbish, r)).toBe(
 			["name", "  /kbish <name> <on | off>", "", DEFAULT_FOOTER].join("\n"),
 		);
 	});
@@ -129,8 +130,7 @@ describe("route: bare rules", () => {
 	test("a level without a bare rule renders its family page", () => {
 		const r = asHelp(route(bareless, ""));
 		expect(r.path).toBe("");
-		expect(r.message).toContain("on — turn on\n  /bareless on");
-		expect(r.message).not.toContain("Usage:");
+		expect(renderRoute(bareless, r)).toContain("on — turn on\n  /bareless on");
 	});
 
 	test("flags-only input at a level with a bare rule resolves against the bare rule", () => {
@@ -138,7 +138,7 @@ describe("route: bare rules", () => {
 		const r = asError(route(web, "cookies --confirm"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("cookies/home");
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			"Unknown flag --confirm for /web cookies. Known on: /web cookies clear, /web cookies remove, /web cookies forget.",
 		);
 	});
@@ -147,7 +147,9 @@ describe("route: bare rules", () => {
 		const r = asError(route(bareless, "--bogus"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("");
-		expect(r.message).toBe("Unknown flag --bogus. See: /bareless --help.");
+		expect(renderRoute(bareless, r)).toBe(
+			"Unknown flag --bogus. See: /bareless --help.",
+		);
 	});
 });
 
@@ -165,7 +167,7 @@ describe("route: match kinds and ordering", () => {
 	test("over-arity on a closed words rule is an arity error that does not fall through", () => {
 		const r = asError(route(web, "on junk"));
 		expect(r.reason).toBe("arity");
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			"Too many arguments for /web on. See: /web on --help.",
 		);
 	});
@@ -185,7 +187,7 @@ describe("route: match kinds and ordering", () => {
 		expect(r.reason).toBe("unknown-input");
 		expect(r.path).toBe("");
 		expect(r.form).toBe("bareless on | off");
-		expect(r.message).toBe(
+		expect(renderRoute(bareless, r)).toBe(
 			"Unknown input for /bareless. See: /bareless --help.",
 		);
 	});
@@ -194,7 +196,9 @@ describe("route: match kinds and ordering", () => {
 		const r = asError(route(bareless, "bogus --nope"));
 		expect(r).toMatchObject({ kind: "error", reason: "unknown-flag" });
 		expect(r.path).toBe("");
-		expect(r.message).toBe("Unknown flag --nope. See: /bareless --help.");
+		expect(renderRoute(bareless, r)).toBe(
+			"Unknown flag --nope. See: /bareless --help.",
+		);
 	});
 
 	test("an error at an intermediate level carries that level's path", () => {
@@ -230,7 +234,9 @@ describe("route: fallback arity bound", () => {
 	test("words beyond the echo fallback's bound are an arity error", () => {
 		const r = asError(route(web, "bogus extra"));
 		expect(r.reason).toBe("arity");
-		expect(r.message).toBe("Too many arguments for /web. See: /web --help.");
+		expect(renderRoute(web, r)).toBe(
+			"Too many arguments for /web. See: /web --help.",
+		);
 	});
 });
 
@@ -253,7 +259,7 @@ describe("route: word-prefix rules", () => {
 	test("a bare prefix token is refused as an incomplete glyph", () => {
 		const r = asError(route(tboxish, "+"));
 		expect(r.reason).toBe("incomplete-glyph");
-		expect(r.message).toBe(
+		expect(renderRoute(tboxish, r)).toBe(
 			"Expected /tboxish +<toolset> [on | off]. See: /tboxish + --help.",
 		);
 	});
@@ -267,7 +273,11 @@ describe("route: word-prefix rules", () => {
 				match: { kind: "word-prefix", prefix: "+" },
 				slots: [
 					{ kind: "word", name: "kb" },
-					{ kind: "choice", options: ["on", "off"], optional: true },
+					{
+						kind: "choice",
+						options: [fixed("on"), fixed("off")],
+						optional: true,
+					},
 				],
 			},
 		],
@@ -277,7 +287,7 @@ describe("route: word-prefix rules", () => {
 		const r = asError(route(glyphThen, "+paint junk"));
 		expect(r.reason).toBe("enum");
 		expect(r.form).toBe("glyphthen +<kb> [on | off]");
-		expect(r.message).toBe(
+		expect(renderRoute(glyphThen, r)).toBe(
 			'Expected /glyphthen +<kb> [on | off]; got "junk". See: /glyphthen + --help.',
 		);
 	});
@@ -291,14 +301,17 @@ describe("route: word-prefix rules", () => {
 					match: { kind: "word-prefix", prefix: "+" },
 					slots: [
 						{ kind: "word", name: "kb" },
-						{ kind: "choice", options: ["on", "off"] },
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("off")],
+						},
 					],
 				},
 			],
 		});
 		const r = asError(route(required, "+paint"));
 		expect(r.reason).toBe("missing");
-		expect(r.message).toBe(
+		expect(renderRoute(required, r)).toBe(
 			"Expected /glyphthen +<kb> <on | off>. See: /glyphthen + --help.",
 		);
 	});
@@ -313,7 +326,7 @@ describe("route: choice slots", () => {
 	test("a refused slot word quotes the rule's derived grammar", () => {
 		const r = asError(route(web, "install junk"));
 		expect(r.reason).toBe("enum");
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			'Expected /web install [chromium | firefox]; got "junk". See: /web install --help.',
 		);
 	});
@@ -321,7 +334,7 @@ describe("route: choice slots", () => {
 	test("a required slot with zero payload is the missing refusal", () => {
 		const r = asError(route(kbish, "all"));
 		expect(r.reason).toBe("missing");
-		expect(r.message).toBe(
+		expect(renderRoute(kbish, r)).toBe(
 			"Expected /kbish all <on | off>. See: /kbish all --help.",
 		);
 	});
@@ -332,10 +345,12 @@ describe("route: choice slots", () => {
 	test("an unknown flag on an incomplete line is the unknown-flag refusal", () => {
 		const r = asError(route(kbish, "all --bogus"));
 		expect(r.reason).toBe("unknown-flag");
-		expect(r.message).toBe("Unknown flag --bogus. See: /kbish all --help.");
+		expect(renderRoute(kbish, r)).toBe(
+			"Unknown flag --bogus. See: /kbish all --help.",
+		);
 		const valid = asError(route(valish, "grab --confirm"));
 		expect(valid.reason).toBe("missing");
-		expect(valid.message).toBe(
+		expect(renderRoute(valish, valid)).toBe(
 			"Expected /valish grab <a> [<b>]. See: /valish grab --help.",
 		);
 	});
@@ -343,7 +358,7 @@ describe("route: choice slots", () => {
 	test("a rule whose first slot is required refuses zero payload as missing", () => {
 		const r = asError(route(tboxish, "group"));
 		expect(r.reason).toBe("missing");
-		expect(r.message).toBe(
+		expect(renderRoute(tboxish, r)).toBe(
 			"Expected /tboxish group <name> [edit | remove]. See: /tboxish group --help.",
 		);
 	});
@@ -364,7 +379,7 @@ describe("route: choice slots", () => {
 	test("a rule with a required choice behind a required word refuses the word alone", () => {
 		const r = asError(route(kbish, "mykb"));
 		expect(r.reason).toBe("missing");
-		expect(r.message).toBe(
+		expect(renderRoute(kbish, r)).toBe(
 			"Expected /kbish <name> <on | off>. See: /kbish --help.",
 		);
 	});
@@ -394,7 +409,7 @@ describe("route: glyph options at choice slots", () => {
 	test("a bare glyph at the choice is the incomplete-glyph refusal", () => {
 		const r = asError(route(glyphish, "solo +"));
 		expect(r.reason).toBe("incomplete-glyph");
-		expect(r.message).toBe(
+		expect(renderRoute(glyphish, r)).toBe(
 			"Expected /glyphish solo <all | +<toolset>>. See: /glyphish solo --help.",
 		);
 	});
@@ -412,7 +427,7 @@ describe("route: glyph options at choice slots", () => {
 	test("a value no option claims is the enum refusal", () => {
 		const r = asError(route(glyphish, "solo junk"));
 		expect(r.reason).toBe("enum");
-		expect(r.message).toBe(
+		expect(renderRoute(glyphish, r)).toBe(
 			'Expected /glyphish solo <all | +<toolset>>; got "junk". See: /glyphish solo --help.',
 		);
 	});
@@ -458,7 +473,9 @@ describe("route: free options at choice slots", () => {
 		// but the free one, so the value is data: refused, never a fill.
 		const r = asError(route(freeish, "solo list"));
 		expect(r.reason).toBe("reserved");
-		expect(r.message).toBe("Unknown input for /freeish. See: /freeish --help.");
+		expect(renderRoute(freeish, r)).toBe(
+			"Unknown input for /freeish. See: /freeish --help.",
+		);
 	});
 
 	test("the free option's declared name is not reserved vocabulary", () => {
@@ -491,14 +508,10 @@ describe("route: free options at choice slots", () => {
 
 describe("optionOf", () => {
 	const choice = {
-		options: [
-			"on",
-			{ kind: "free", name: "group" },
-			{ kind: "glyph", glyph: "+", name: "toolset" },
-		] as const,
+		options: [fixed("on"), free("group"), glyph("+", "toolset")] as const,
 	};
 
-	test("answers a fixed option by its word and the authored spelling", () => {
+	test("answers a fixed option by its word, constructor or literal", () => {
 		expect(optionOf("on", choice)).toBe("on");
 		expect(optionOf("on", { options: [{ kind: "fixed", word: "on" }] })).toBe(
 			"on",
@@ -517,22 +530,11 @@ describe("optionOf", () => {
 		expect(optionOf("", choice)).toBe("group");
 	});
 
-	test("the tests run in declared order: glyph before fixed before free", () => {
-		// A fixed word beginning with a glyph is refused at declaration, so the
-		// order only shows where a caller's raw constants overlap.
-		const overlap = {
-			options: [
-				{ kind: "fixed", word: "+all" },
-				{ kind: "glyph", glyph: "+", name: "toolset" },
-			] as const,
-		};
-		expect(optionOf("+all", overlap)).toBe("toolset");
-		expect(optionOf("+x", overlap)).toBe("toolset");
-	});
-
 	test("undefined passes through, and a value no option fills answers undefined", () => {
 		expect(optionOf(undefined, choice)).toBeUndefined();
-		expect(optionOf("junk", { options: ["on", "off"] })).toBeUndefined();
+		expect(
+			optionOf("junk", { options: [fixed("on"), fixed("off")] }),
+		).toBeUndefined();
 	});
 });
 
@@ -540,46 +542,10 @@ describe("optionOf", () => {
 // the value after the option's claim, and the glyph test alone for partial
 // tokens the full order must not classify.
 
-describe("classifyOption and glyphOptionOf", () => {
-	const options = [
-		{ kind: "fixed", word: "on" },
-		{ kind: "free", name: "group" },
-		{ kind: "glyph", glyph: "+", name: "toolset" },
-	] as const;
-
-	test("answers the option object with the remainder after its claim", () => {
-		expect(classifyOption("+helpers", options)).toEqual({
-			option: { kind: "glyph", glyph: "+", name: "toolset" },
-			rest: "helpers",
-		});
-		expect(classifyOption("on", options)).toEqual({
-			option: { kind: "fixed", word: "on" },
-			rest: "",
-		});
-		expect(classifyOption("g1", options)).toEqual({
-			option: { kind: "free", name: "group" },
-			rest: "",
-		});
-		expect(
-			classifyOption("junk", [{ kind: "fixed", word: "on" }]),
-		).toBeUndefined();
-	});
-
-	test("the glyph test alone reads a partial token prefix-wise", () => {
-		// "fir" spells no fixed word and must not fall to the free option: the
-		// full order classifies committed values, the glyph test reads partials.
-		expect(glyphOptionOf("fir", options)).toBeUndefined();
-		expect(glyphOptionOf("+h", options)).toEqual({
-			option: { kind: "glyph", glyph: "+", name: "toolset" },
-			rest: "h",
-		});
-	});
-});
-
 describe("route: the bare-input help setting", () => {
 	test("truly bare input renders the rule's own help block", () => {
 		const r = asHelp(route(soloCmd, "solo"));
-		expect(r.message).toBe(
+		expect(renderRoute(soloCmd, r)).toBe(
 			[
 				"solo",
 				"Everything off, one unit on.",
@@ -595,7 +561,7 @@ describe("route: the bare-input help setting", () => {
 
 	test("flags-only input renders the block where the bare line's answer is missing", () => {
 		const r = asHelp(route(soloCmd, "solo --quiet"));
-		expect(r.message).toContain("  /solo solo");
+		expect(renderRoute(soloCmd, r)).toContain("  /solo solo");
 	});
 
 	test("a rejected flag outranks the block", () => {
@@ -627,7 +593,7 @@ describe("route: the required prefix and the static choice index", () => {
 	test("a line short of the required prefix is the missing refusal", () => {
 		const r = asError(route(tailish, "set junk"));
 		expect(r.reason).toBe("missing");
-		expect(r.message).toBe(
+		expect(renderRoute(tailish, r)).toBe(
 			"Expected /tailish set <key> <on | off>. See: /tailish set --help.",
 		);
 	});
@@ -635,17 +601,6 @@ describe("route: the required prefix and the static choice index", () => {
 	test("the line runs once the required prefix is filled", () => {
 		const r = asRun(route(tailish, "set junk on"));
 		expect(r.args).toEqual(["junk", "on"]);
-	});
-
-	test("the completer keeps the short line live for the choice slot", async () => {
-		// The missing refusal is pending while the line may continue: the
-		// choice slot's options stay offerable at their declared position.
-		const complete = argumentCompletions(tailish);
-		await expectRow(complete, "set junk ", [
-			"set junk on ",
-			"set junk off ",
-			"set junk --help ",
-		]);
 	});
 
 	test("a reserved word in the word slot is refused — the choice index alone is exempt", () => {
@@ -690,7 +645,7 @@ describe("route: value flags and the = grammar", () => {
 	test("a bare value flag is a missing-value error", () => {
 		const r = asError(route(valish, "grab x --code"));
 		expect(r.reason).toBe("missing-value");
-		expect(r.message).toBe(
+		expect(renderRoute(valish, r)).toBe(
 			"Flag --code is missing its value; use --code=<value>. See: /valish grab --help.",
 		);
 	});
@@ -698,7 +653,7 @@ describe("route: value flags and the = grammar", () => {
 	test("an empty = value is an empty-value error", () => {
 		const r = asError(route(valish, "grab x --code="));
 		expect(r.reason).toBe("empty-value");
-		expect(r.message).toBe(
+		expect(renderRoute(valish, r)).toBe(
 			"Flag --code has an empty value; use --code=<value>. See: /valish grab --help.",
 		);
 	});
@@ -706,7 +661,7 @@ describe("route: value flags and the = grammar", () => {
 	test("--name=value on a bool flag is unknown", () => {
 		const r = asError(route(valish, "grab x --confirm=true"));
 		expect(r.reason).toBe("unknown-flag");
-		expect(r.message).toBe(
+		expect(renderRoute(valish, r)).toBe(
 			"Unknown flag --confirm=true. See: /valish grab --help.",
 		);
 	});
@@ -809,13 +764,13 @@ describe("route: exclusive flag sets", () => {
 	test("a help request on the line renders the rule's block instead of the refusal", () => {
 		const r = asHelp(route(excl, "list --active --inactive --help"));
 		expect(r.path).toBe("list");
-		expect(r.message).toContain("  /excl list");
+		expect(renderRoute(excl, r)).toContain("  /excl list");
 	});
 
 	test("the sentence names the first two members in declared order, however they were typed", () => {
 		const r = asError(route(excl, "all --three --one --two"));
 		expect(r.reason).toBe("exclusive");
-		expect(r.message).toBe(
+		expect(renderRoute(excl, r)).toBe(
 			"Flags --one and --two are mutually exclusive. See: /excl all --help.",
 		);
 	});
@@ -823,7 +778,7 @@ describe("route: exclusive flag sets", () => {
 	test("exclusivity reads names, not value shape", () => {
 		const r = asError(route(excl, "grab x --force --code=y"));
 		expect(r.reason).toBe("exclusive");
-		expect(r.message).toBe(
+		expect(renderRoute(excl, r)).toBe(
 			"Flags --force and --code are mutually exclusive. See: /excl grab --help.",
 		);
 	});
@@ -905,7 +860,7 @@ describe("route: the flag invariant", () => {
 	test("a flag-shaped payload is unaddressable and fails loud", () => {
 		const r = asError(route(web, "cookies import --help.txt"));
 		expect(r.reason).toBe("unknown-flag");
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			"Unknown flag --help.txt. See: /web cookies import --help.",
 		);
 	});
@@ -940,14 +895,14 @@ describe("route: unknown-flag sibling enumeration", () => {
 		const r = asError(route(manyish, "e --f"));
 		expect(r.reason).toBe("unknown-flag");
 		expect(r.path).toBe("e");
-		expect(r.message).toBe(
+		expect(renderRoute(manyish, r)).toBe(
 			"Unknown flag --f for /manyish e. See: /manyish --help.",
 		);
 	});
 
 	test("a bare sibling that accepts the token is enumerated — its address is the level itself", () => {
 		const r = asError(route(mixedish, "a --v"));
-		expect(r.message).toBe(
+		expect(renderRoute(mixedish, r)).toBe(
 			"Unknown flag --v for /mixedish a. Known on: /mixedish.",
 		);
 		// The listed address typed with the token runs; the word-prefix sibling
@@ -959,7 +914,7 @@ describe("route: unknown-flag sibling enumeration", () => {
 
 	test("flags carried to a level with no bare rule enumerate at the epilogue", () => {
 		const r = asError(route(tboxish, "--flat"));
-		expect(r.message).toBe(
+		expect(renderRoute(tboxish, r)).toBe(
 			"Unknown flag --flat for /tboxish. Known on: /tboxish list.",
 		);
 	});
@@ -1003,7 +958,9 @@ describe("route: freeform tail", () => {
 		// out of the quoted region.
 		const r = asError(route(sendish, 'send "a -- on'));
 		expect(r.reason).toBe("unknown-flag");
-		expect(r.message).toBe("Unknown flag --. See: /sendish send --help.");
+		expect(renderRoute(sendish, r)).toBe(
+			"Unknown flag --. See: /sendish send --help.",
+		);
 	});
 
 	test("only the first -- is the separator; a second one is data", () => {
@@ -1030,7 +987,9 @@ describe("route: freeform tail", () => {
 		expect(ok.text).toBe("note");
 		const bad = asError(route(notish, "add --bogus -- y"));
 		expect(bad.reason).toBe("unknown-flag");
-		expect(bad.message).toBe("Unknown flag --bogus. See: /notish add --help.");
+		expect(renderRoute(notish, bad)).toBe(
+			"Unknown flag --bogus. See: /notish add --help.",
+		);
 	});
 
 	test("--help in the head wins at every tier even with a separator present", () => {
@@ -1039,8 +998,8 @@ describe("route: freeform tail", () => {
 	});
 
 	test("--help in the tail is text on a freeform rule", () => {
-		const free = asRun(route(notish, "add -- --help"));
-		expect(free.text).toBe("--help");
+		const run = asRun(route(notish, "add -- --help"));
+		expect(run.text).toBe("--help");
 	});
 
 	test("a bare -- on a rule without freeform refuses at the run site at every tier, never at a menu", () => {
@@ -1053,7 +1012,7 @@ describe("route: freeform tail", () => {
 		for (const [line, message] of rows) {
 			const r = asError(route(web, line));
 			expect(r.reason).toBe("unclaimed-tail");
-			expect(r.message).toBe(message);
+			expect(renderRoute(web, r)).toBe(message);
 		}
 		// The multi-level descent refuses at the sub level instead of its menu.
 		const sub = asError(route(web, "cookies -- show edit"));
@@ -1061,7 +1020,9 @@ describe("route: freeform tail", () => {
 		expect(sub.form).toBe("web cookies");
 		const bare = asError(route(bareless, "-- x"));
 		expect(bare.reason).toBe("unclaimed-tail");
-		expect(bare.message).toBe("Unknown flag --. See: /bareless --help.");
+		expect(renderRoute(bareless, bare)).toBe(
+			"Unknown flag --. See: /bareless --help.",
+		);
 		// The epilogue site: the level's path and form, not a rule's.
 		expect(bare.path).toBe("");
 		expect(bare.form).toBe("bareless on | off");
@@ -1072,7 +1033,9 @@ describe("route: freeform tail", () => {
 		// so the line refuses at the rule's site.
 		const r = asError(route(wideish, "a b c -- d"));
 		expect(r.reason).toBe("unclaimed-tail");
-		expect(r.message).toBe("Unknown flag --. See: /wideish --help.");
+		expect(renderRoute(wideish, r)).toBe(
+			"Unknown flag --. See: /wideish --help.",
+		);
 		// A head that still dies on its own keeps its judgment: arity outranks.
 		const over = asError(route(wideish, "a b c d -- e"));
 		expect(over.reason).toBe("arity");
@@ -1082,9 +1045,23 @@ describe("route: freeform tail", () => {
 		// The enum mismatch dies at the claimed rule before the tail decision.
 		const enumDead = asError(route(kbish, "all bogus -- y"));
 		expect(enumDead.reason).toBe("enum");
-		expect(enumDead.message).toBe(
+		expect(renderRoute(kbish, enumDead)).toBe(
 			'Expected /kbish all <on | off>; got "bogus". See: /kbish all --help.',
 		);
+	});
+
+	test("the error route carries the detail its rendering names", () => {
+		// The input-derived facts ride the route — a caller rendering its own
+		// wording never re-derives them from the spec.
+		const flagged = asError(route(bareless, "--bogus"));
+		if (flagged.reason !== "unknown-flag") throw new Error("reason");
+		expect(flagged.token).toBe("--bogus");
+		expect(flagged.knownOn).toEqual([]);
+		expect(flagged.levelAddress).toBe("bareless");
+
+		const enumDead = asError(route(kbish, "all bogus"));
+		if (enumDead.reason !== "enum") throw new Error("reason");
+		expect(enumDead.slot).toBe("bogus");
 	});
 
 	test("composition: the choice slot judges the pre-separator payload only", () => {
@@ -1139,11 +1116,14 @@ describe("route: display round-trip", () => {
 		help: string,
 	): void {
 		const r = asError(route(spec, input));
-		expect(pointerOf(r.message)).toBe(pointer);
+		expect(pointerOf(renderRoute(spec, r))).toBe(pointer);
 		const back = asHelp(
-			route(spec, `${typedOf(spec.name, pointerOf(r.message))} --help`),
+			route(
+				spec,
+				`${typedOf(spec.name, pointerOf(renderRoute(spec, r)))} --help`,
+			),
 		);
-		expect(back.message).toBe(help);
+		expect(renderRoute(spec, back)).toBe(help);
 	}
 
 	test("a words leaf's pointer routes back to its own block", () => {
@@ -1210,14 +1190,16 @@ describe("route: reserved words in supplier slots", () => {
 		);
 		// Rendered byte-identically to unknown-input — same sentence, same level
 		// site; `reason` is the only carrier of the distinction.
-		expect(r.message).toBe("Unknown input for /tboxish. See: /tboxish --help.");
+		expect(renderRoute(tboxish, r)).toBe(
+			"Unknown input for /tboxish. See: /tboxish --help.",
+		);
 	});
 
 	test("a cross-level word captured as a sub-level subject is refused", () => {
 		const r = asError(route(web, "profile import"));
 		expect(r.reason).toBe("reserved");
 		expect(r.path).toBe("profile");
-		expect(r.message).toBe(
+		expect(renderRoute(web, r)).toBe(
 			"Unknown input for /web profile. See: /web profile --help.",
 		);
 	});

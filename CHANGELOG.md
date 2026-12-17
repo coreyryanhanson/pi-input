@@ -20,9 +20,15 @@
 - The spec-derived renderers (`helpText`, `usageLine`, `pointer`,
   `describeCommand`, `reservedLiterals`): every rendered string derives from the
   typed match, not the rule id, so pointers and usage lines route back when
-  typed.
-- Declaration-time validation (structural invariants throw at `defineCommand`),
-  boundary normalization of authored choice options (the exported `Normalize`
-  type mirrors the walk), the quote-aware tokenizer pinned against pi's by a
-  frozen port and generated corpus, and the exported classifiers
-  `classifyOption`/`optionOf`.
+  typed. Renderer and notice-route paths are type-checked (`CommandNodePaths`,
+  family paths included), so a mistyped path literal fails to compile and a
+  route re-renders its own page uncast.
+- The choice-option constructors (`fixed`, `free`, `glyph`): the ergonomic
+  spelling of the `ChoiceOption` arms, the object literal remaining the
+  canonical form.
+- Declaration-time validation (structural invariants throw at `defineCommand`)
+  and the quote-aware tokenizer.
+- The role union on the rule shape: a rule's fields are checked against the role
+  it plays — a family rule (`sub`) never runs, a `bare` rule answers empty input
+  — so a payload field on a family or a bare rule is a type error at the
+  authoring site, and the arms (`SubRule`, `BareRule`, `LeafRule`) are exported.

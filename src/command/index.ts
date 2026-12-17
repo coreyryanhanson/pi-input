@@ -15,32 +15,34 @@
  */
 
 export { defineCommand, defineGroup } from "./define.ts";
-export { classifyOption, optionOf } from "./spec.ts";
-export { reservedLiterals } from "./matching.ts";
+export { fixed, free, glyph, optionOf } from "./spec.ts";
+export { reservedLiterals } from "./judge.ts";
 export type {
+	BareRule,
 	ChoiceOption,
 	ChoiceSlot,
 	Command,
-	CommandInput,
-	ErrorReason,
 	Flag,
 	FlagEntry,
 	FlagSet,
-	Flags,
 	Group,
-	GroupInput,
+	LeafRule,
+	Match,
+	Rule,
+	Slot,
+	SubRule,
+} from "./spec.ts";
+export type { CommandNodePaths, CommandPaths } from "./paths.ts";
+export type {
+	ErrorDetail,
+	ErrorReason,
+	Flags,
 	Handler,
 	HandlerInput,
-	Match,
-	MatchInput,
+	Handlers,
+	NoticeRoute,
 	Route,
-	Rule,
-	RuleInput,
-	Slot,
-	SlotInput,
-} from "./spec.ts";
-export type { CommandPaths, Handlers } from "./paths.ts";
-export type { Normalize } from "./normalize.ts";
+} from "./route.ts";
 export { route } from "./router.ts";
 export { dispatch } from "./dispatch.ts";
 export { argumentCompletions } from "./completions.ts";
@@ -55,6 +57,7 @@ export {
 	describeCommand,
 	helpText,
 	pointer,
+	renderRoute,
 	usageLine,
 } from "./help.ts";
 export type { HelpWording } from "./help.ts";

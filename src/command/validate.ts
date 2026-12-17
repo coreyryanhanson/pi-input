@@ -1,15 +1,22 @@
 /**
  * Declaration-time structural assertions: the invariants routing, the
  * completer and the path derivation rely on, checked level by level when a
- * spec is declared (`defineCommand`/`defineGroup` in `define.ts`). A
+ * spec is declared (`defineCommand` in `define.ts`). A
  * violation throws with a message naming the offending rule, since a spec
  * the router cannot honor would otherwise surface as a dead rule, an
- * unreachable handler, a crash in the help path, or a field silently ignored
- * at run time.
+ * unreachable handler, or a crash in the help path. Which fields a rule's
+ * role may declare is the `Rule` union's own contract (`spec.ts`), enforced
+ * at the authoring site's compile time.
  *
  * `assertSpec` walks each level once, running one family per invariant
  * concern in a fixed order; the order decides which violation a
  * multiply-invalid rule reports.
+ *
+ * This module is the invariant's sole owner: the derived renderers and the
+ * completer (`derive.ts`, `help.ts`, `completions.ts`) read a `Command` and
+ * assume these invariants instead of restating fallback behavior for specs
+ * that cannot exist — `defineCommand` is the only public
+ * constructors a `Command` can come from.
  */
 
 import { joinRoute } from "./paths.ts";
@@ -20,58 +27,54 @@ import {
 	slotsOf,
 	type ChoiceOption,
 	type ChoiceSlot,
+	type Command,
 	type Group,
+	type Match,
 	type Rule,
 	type Slot,
 } from "./spec.ts";
-
-/** The three rule roles validation distinguishes; every role-specific
- * decision (which keys the role reads, how a dead-field error explains
- * itself) derives from this one classification. */
-type RuleRole = "sub" | "bare" | "leaf";
-
-function roleOf(rule: Rule): RuleRole {
-	if (rule.sub !== undefined) return "sub";
-	if (rule.match.kind === "bare") return "bare";
-	return "leaf";
-}
-
-/** The fields each rule role's routing and rendering actually read; any
- * other declared field would be silently ignored at run time. The type
- * system cannot see the role (and a misspelled field name escapes it
- * entirely), so the declared keys are checked at run time. */
-const RULE_KEYS = {
-	sub: new Set<keyof Rule>(["id", "match", "summary", "sub"]),
-	bare: new Set<keyof Rule>([
-		"id",
-		"match",
-		"summary",
-		"details",
-		"flags",
-		"freeform",
-	]),
-	leaf: new Set<keyof Rule>([
-		"id",
-		"match",
-		"slots",
-		"summary",
-		"details",
-		"flags",
-		"freeform",
-	]),
-} satisfies Record<RuleRole, ReadonlySet<keyof Rule>>;
 
 /** The fields each slot kind reads; any other declared field would be
  * silently ignored at run time. The type system cannot see a misspelled
  * field name, so the declared keys are checked at run time. */
 const SLOT_KEYS = {
-	word: new Set(["kind", "name", "optional", "requires"]),
-	choice: new Set(["kind", "options", "optional", "bareHelp"]),
+	word: new Set(["kind", "name", "optional"]),
+	choice: new Set(["kind", "options", "optional"]),
 } satisfies Record<"word" | "choice", ReadonlySet<string>>;
+
+/** The fields a rule declaration reads, across every role arm — the run-time
+ * key check cannot see which role a laundered rule was meant to play, so it
+ * reads the union; the role-forbidden fields stay a type error at the
+ * authoring site. */
+const RULE_KEYS = new Set([
+	"id",
+	"match",
+	"slots",
+	"bareHelp",
+	"summary",
+	"details",
+	"flags",
+	"freeform",
+	"sub",
+]);
+
+/** The fields each match kind reads. */
+const MATCH_KEYS = {
+	words: new Set(["kind", "word"]),
+	"word-prefix": new Set(["kind", "prefix"]),
+	choice: new Set(["kind", "label", "options"]),
+	fallback: new Set(["kind"]),
+	bare: new Set(["kind"]),
+} satisfies Record<Match["kind"], ReadonlySet<string>>;
 
 /** The fields a group declaration reads; the root command's `name` is the
  * one key beyond the set a group may carry. */
 const GROUP_KEYS = new Set<string>(["rules", "notes"]);
+
+/** The dead keys as the quoted, comma-joined list a dead-key refusal names. */
+function quotedList(keys: readonly string[]): string {
+	return keys.map((key) => `"${key}"`).join(", ");
+}
 
 /** Whether two prefix-shaped strings overlap: one begins with the other. */
 const related = (a: string, b: string): boolean =>
@@ -110,11 +113,34 @@ type RuleScan = {
 /** One collected choice slot with the binding index it materializes at. */
 type ChoiceScan = { index: number; slot: ChoiceSlot };
 
-export function assertSpec(
+/** The characters that break rendered grammar tokens and whitespace-split
+ * matching, wherever a rendered name or option text is checked. */
+const GRAMMAR_UNSAFE = /[\s<>[\]|]/;
+
+/** Asserts the structural invariants of a whole command spec, walking each
+ * level once from the root — the single call site, so every violation reports
+ * under the command's name with the offending rule's route path. */
+export function assertSpec(command: Command): void {
+	const fail = (message: string): never => {
+		throw new Error(`pi-input/command (${command.name}): ${message}`);
+	};
+	// The name prefixes every message and every rendered pointer and usage
+	// line, so it is checked first — an invalid one would make every prefix
+	// lie.
+	if (command.name === "" || /[\s/]/.test(command.name)) {
+		fail(
+			`the command name "${command.name}" must be non-empty and free of "/" and whitespace — the name prefixes every rendered pointer and usage line, and a slash or space breaks them`,
+		);
+	}
+	walkGroup(command, "", fail);
+}
+
+/** Walks one level of the spec; `path` is the level's route path (`""` only
+ * at the root call) and `fail` throws under the root command's name. */
+function walkGroup(
 	group: Group,
-	rootName: string,
-	path = "",
-	allowGroupKeys: readonly string[] = [],
+	path: string,
+	fail: (message: string) => never,
 ): void {
 	const level: LevelScan = {
 		ids: new Set(),
@@ -125,27 +151,15 @@ export function assertSpec(
 	// Violation messages name the rule's route path, so a nested failure points
 	// at the family the broken rule lives in.
 	const at = (id: string): string => joinRoute(path, id);
-	const fail = (message: string): never => {
-		throw new Error(`pi-input/command (${rootName}): ${message}`);
-	};
-	// The name prefixes every message and every rendered pointer and usage
-	// line, so it is checked first — an invalid one would make every prefix
-	// lie.
-	if (rootName === "" || /[\s/]/.test(rootName)) {
-		fail(
-			`the command name "${rootName}" must be non-empty and free of "/" and whitespace — the name prefixes every rendered pointer and usage line, and a slash or space breaks them`,
-		);
-	}
+	// The root command's `name` is the one key beyond GROUP_KEYS a group may
+	// carry, and only at the root — the empty path is the root call, nested
+	// families always carry their route path.
 	const deadGroupKeys = Object.keys(group).filter(
-		(key) => !GROUP_KEYS.has(key) && !allowGroupKeys.includes(key),
+		(key) => !GROUP_KEYS.has(key) && !(path === "" && key === "name"),
 	);
 	if (deadGroupKeys.length > 0) {
 		fail(
-			`the group${path === "" ? "" : ` at "${path}"`} declares ${deadGroupKeys
-				.map((key) => `"${key}"`)
-				.join(
-					", ",
-				)}, which no group field reads — the field would be silently ignored at run time; drop them`,
+			`the group${path === "" ? "" : ` at "${path}"`} declares ${quotedList(deadGroupKeys)}, which no group field reads — the field would be silently ignored at run time; drop them`,
 		);
 	}
 	for (const rule of group.rules) {
@@ -163,6 +177,8 @@ export function assertSpec(
 		checkSubRule(scan);
 		checkFirstTokenTenant(scan, level);
 		checkBareRule(scan, level);
+		checkRuleFields(scan);
+		checkBareHelp(scan);
 		checkSlotFields(scan);
 		checkSlotDeclarations(scan);
 		checkChoiceSlots(scan);
@@ -170,10 +186,9 @@ export function assertSpec(
 		checkFirstSlotShape(scan);
 		checkFallbackSlots(scan);
 		checkHeadingTexts(scan);
-		checkDeadFields(scan);
 		checkFlags(scan);
 		checkFreeform(scan);
-		if (rule.sub) assertSpec(rule.sub, rootName, at(rule.id));
+		if (rule.sub) walkGroup(rule.sub, at(rule.id), fail);
 	}
 	checkSiblingClaims(level, at, fail);
 }
@@ -220,15 +235,13 @@ function checkSelectorShape(scan: RuleScan): void {
 			`declares a "--"-prefixed selector — every "--"-prefixed token is classified as a flag or a help request before selectors match, so the rule could never match`,
 		);
 	}
-	if (selector !== undefined && /[\s<>[\]|]/.test(selector)) {
+	if (selector !== undefined && GRAMMAR_UNSAFE.test(selector)) {
 		refuse(
 			`declares the selector "${selector}" — a selector is rendered inside the typed address and its level's grammar token and matched against whitespace-split tokens, so it must be free of whitespace and <, >, [, ], |`,
 		);
 	}
 }
 
-/** Refuses an id route paths, help paths and handler keys are derived from
- * but cannot carry. */
 function checkRuleId(scan: RuleScan): void {
 	const { rule, fail } = scan;
 	if (rule.id === "" || /[\s/]/.test(rule.id)) {
@@ -240,7 +253,6 @@ function checkRuleId(scan: RuleScan): void {
 	}
 }
 
-/** Refuses `sub` on a match whose claim cannot recurse into subcommands. */
 function checkSubRule(scan: RuleScan): void {
 	const { rule, refuse } = scan;
 	if (rule.sub && rule.match.kind !== "words") {
@@ -308,7 +320,7 @@ function checkBareRule(scan: RuleScan, level: LevelScan): void {
  * collide with the family placeholder's spelling. */
 function checkSlotName(scan: RuleScan, name: string, names: Set<string>): void {
 	const { refuse } = scan;
-	if (name === "" || /[\s<>[\]|]/.test(name)) {
+	if (name === "" || GRAMMAR_UNSAFE.test(name)) {
 		refuse(
 			`declares the word slot name "${name}" — a name is rendered as a grammar token ("<name>") and read as the slot's identity, so it must be non-empty and free of whitespace and <, >, [, ], |`,
 		);
@@ -330,8 +342,24 @@ function checkSlotName(scan: RuleScan, name: string, names: Set<string>): void {
 	}
 }
 
-/** Refuses slot fields no slot kind reads — the type system cannot see a
- * misspelled field name, so the run-time key check does. */
+function checkRuleFields(scan: RuleScan): void {
+	const { rule, refuse } = scan;
+	const deadKeys = Object.keys(rule).filter((key) => !RULE_KEYS.has(key));
+	if (deadKeys.length > 0) {
+		refuse(
+			`declares the rule field ${quotedList(deadKeys)}, which no rule field reads — the field would be silently ignored at run time; drop them`,
+		);
+	}
+	const deadMatchKeys = Object.keys(rule.match).filter(
+		(key) => !MATCH_KEYS[rule.match.kind].has(key),
+	);
+	if (deadMatchKeys.length > 0) {
+		refuse(
+			`declares the ${rule.match.kind} match field ${quotedList(deadMatchKeys)}, which no match field reads — the field would be silently ignored at run time; drop them`,
+		);
+	}
+}
+
 function checkSlotFields(scan: RuleScan): void {
 	const { refuse } = scan;
 	for (const slot of scan.slots) {
@@ -340,19 +368,14 @@ function checkSlotFields(scan: RuleScan): void {
 		);
 		if (deadKeys.length > 0) {
 			refuse(
-				`declares the ${slot.kind} slot field ${deadKeys
-					.map((key) => `"${key}"`)
-					.join(
-						", ",
-					)}, which no slot field reads — the field would be silently ignored at run time; drop them`,
+				`declares the ${slot.kind} slot field ${quotedList(deadKeys)}, which no slot field reads — the field would be silently ignored at run time; drop them`,
 			);
 		}
 	}
 }
 
 /** Refuses word slots whose names would render garbage, split ambiguously
- * or never bind, the positional order slots bind in, and an incoherent
- * `requires` nesting chain. */
+ * or never bind, and the positional order slots bind in. */
 function checkSlotDeclarations(scan: RuleScan): void {
 	const { slots, refuse } = scan;
 	// Word slots carry names: the name is user-visible (it renders as the
@@ -380,46 +403,11 @@ function checkSlotDeclarations(scan: RuleScan): void {
 			);
 		}
 	}
-	// A nested optional (`requires`) renders inside the preceding optional's
-	// brackets, one level deeper than the slot before it: the chain must be
-	// coherent, or the fold would misstate which slots the preceding one
-	// gates. Binding is positional, so a slot fills only after every earlier
-	// slot — `requires` states render depth, never binding.
-	let prevNestable = false;
-	let prevDepth = 0;
-	let prevNested = false;
-	for (const slot of slots) {
-		const requires = slot.kind === "word" ? slot.requires : undefined;
-		if (requires !== undefined) {
-			if (slot.optional !== true) {
-				refuse(
-					`declares requires on a required slot — a required slot binds whenever its predecessors bind, so there is nothing to nest; drop requires or make the slot optional`,
-				);
-			}
-			if (!prevNestable) {
-				refuse(
-					`declares requires on a slot whose predecessor is not an optional — a nested optional renders inside the preceding optional's brackets, so the slot before it must be an optional one`,
-				);
-			}
-			if (requires !== prevDepth + 1) {
-				refuse(
-					`declares requires: ${requires} after a slot nested ${prevDepth === 0 ? "not at all" : `at depth ${prevDepth}`} — nested optionals render one bracket level deeper than the slot before them, so the chain must increase by one; nest at ${prevDepth + 1}`,
-				);
-			}
-		} else if (prevNested && slot.kind === "word") {
-			refuse(
-				`declares the word slot "${slot.name}" after a nested optional without requires — the nested chain must run to the end of the slot list: a word slot after a nested one can only fill when the nested slot before it fills, so it renders inside the chain; declare requires: ${prevDepth + 1} on it`,
-			);
-		}
-		prevNestable = slot.optional === true;
-		prevNested = requires !== undefined;
-		prevDepth = requires ?? 0;
-	}
 }
 
 /** The choice-slot family: collects the rule's choice slots under the
  * one-declared-choice cap, then checks each slot's placement, option
- * count, option texts, bareHelp preconditions and option identities, in
+ * count, option texts and option identities, in
  * that order — the order decides which violation a multiply-invalid slot
  * reports. */
 function checkChoiceSlots(scan: RuleScan): void {
@@ -445,7 +433,6 @@ function checkChoiceSlots(scan: RuleScan): void {
 		checkChoicePlacement(scan, choice);
 		checkChoiceOptionCount(scan, choice);
 		checkChoiceOptionTexts(scan, choice);
-		checkChoiceBareHelp(scan, choice);
 		checkChoiceIdentities(scan, choice);
 	}
 }
@@ -469,9 +456,6 @@ function checkChoicePlacement(scan: RuleScan, choice: ChoiceScan): void {
 	}
 }
 
-/** One alternative is not a choice: a lone free word stays the plain word
- * slot it already is, and a lone fixed word is a constant the slot shape
- * does not carry. */
 function checkChoiceOptionCount(scan: RuleScan, choice: ChoiceScan): void {
 	const { refuse } = scan;
 	const { slot } = choice;
@@ -514,7 +498,7 @@ function checkChoiceOptionTexts(scan: RuleScan, choice: ChoiceScan): void {
 					`declares the choice option ${part} "${value}", which no payload word can fill — every "--"-prefixed token is classified as a flag before positional matching, so the option is unreachable`,
 				);
 			}
-			if (/[\s<>[\]|]/.test(value)) {
+			if (GRAMMAR_UNSAFE.test(value)) {
 				refuse(
 					`declares the choice option ${part} "${value}" — an option is rendered inside the grammar token ("<a | b>") and matched as one whole payload word, so it must be free of whitespace and <, >, [, ], |`,
 				);
@@ -523,25 +507,26 @@ function checkChoiceOptionTexts(scan: RuleScan, choice: ChoiceScan): void {
 	}
 }
 
-/** The bare-input help setting answers truly bare input at this rule;
- * anywhere it would never answer, it is refused as silently ignored. */
-function checkChoiceBareHelp(scan: RuleScan, choice: ChoiceScan): void {
+/** The bareHelp preconditions: truly bare input must reach the rule and
+ * stop as the `missing` refusal the setting replaces — a family never
+ * runs, non-words matches never see truly bare input, and an empty
+ * required prefix judges bare input as a run. */
+function checkBareHelp(scan: RuleScan): void {
 	const { rule, refuse } = scan;
-	const { slot } = choice;
-	if (slot.bareHelp !== true) return;
+	if (rule.bareHelp !== true) return;
 	if (rule.sub !== undefined) {
 		refuse(
-			`carries sub, so its nested rules run and it never does — bareHelp would never answer; declare it on a leaf rule's choice slot`,
+			`carries sub, so its nested rules run and it never does — bareHelp would never answer; declare it on a leaf rule`,
 		);
 	}
 	if (rule.match.kind !== "words") {
 		refuse(
-			`declares bareHelp on a ${rule.match.kind} rule — truly bare input never reaches this rule: a fallback claims no empty input, a bare rule is itself the bare answer, a word-prefix rule's claimed payload always carries the glyph token, and a choice declared as the match never sees truly bare input — the level's bare rule, or absent one the first-token epilogue, answers it with the level's block — so the setting would never answer; declare it on a words rule's choice slot`,
+			`declares bareHelp on a ${rule.match.kind} rule — truly bare input never reaches this rule: a fallback claims no empty input, a bare rule is itself the bare answer, a word-prefix rule's claimed payload always carries the glyph token, and a choice declared as the match never sees truly bare input — the level's bare rule, or absent one the first-token epilogue, answers it with the level's block — so the setting would never answer; declare it on a words rule`,
 		);
 	}
 	if (requiredPrefix(rule) === 0) {
 		refuse(
-			`declares bareHelp on a choice whose rule has no required prefix — truly bare input judges as a run, so the setting would never answer; declare it where a required slot makes bare input the missing refusal`,
+			`declares bareHelp on a rule with no required prefix — truly bare input judges as a run, so the setting would never answer; declare it where a required slot makes bare input the missing refusal`,
 		);
 	}
 }
@@ -660,11 +645,6 @@ function checkFirstSlotShape(scan: RuleScan): void {
 		);
 	}
 	if (rule.match.kind === "word-prefix") {
-		// The glyph demands a first word: its absence is already the
-		// incomplete-glyph refusal, and slot 0's value is the glyph token's
-		// stripped word — the completer offers slot 0 only through the
-		// supplier map while the subject is typed, which a choice never
-		// fills, so a choice there would never be offered.
 		const head = slots[0];
 		if (head === undefined) {
 			refuse(
@@ -682,10 +662,6 @@ function checkFirstSlotShape(scan: RuleScan): void {
 	}
 }
 
-/** A fallback claims the level's leftover words and binds them into slots,
- * so a fallback with no slots cannot run: its claim needs a word the slot
- * list never demands, the arity refusal precedes everything, and no input
- * reaches a handler through it. */
 function checkFallbackSlots(scan: RuleScan): void {
 	const { rule, slots, refuse } = scan;
 	if (rule.match.kind !== "fallback") return;
@@ -741,34 +717,6 @@ function checkHeadingTexts(scan: RuleScan): void {
 	}
 }
 
-/** Refuses declared fields a rule's role never reads — the type system
- * cannot see the role, so the run-time key check does. */
-function checkDeadFields(scan: RuleScan): void {
-	const { rule, refuse } = scan;
-	// Runtime keys include typo'd fields that are not `keyof Rule`; the
-	// cast only feeds the typed set — membership in the role's set decides.
-	const deadKeys = Object.keys(rule).filter(
-		(key) => !RULE_KEYS[roleOf(rule)].has(key as keyof Rule),
-	);
-	if (deadKeys.length > 0) {
-		const dead = deadKeys.map((key) => `"${key}"`).join(", ");
-		const role = roleOf(rule);
-		if (role === "sub") {
-			refuse(
-				`carries sub, so its nested rules run and it never does — declaring ${dead} would be silently ignored; declare them on the leaf rules`,
-			);
-		}
-		if (role === "bare") {
-			refuse(
-				`is a bare rule and runs only on empty input, so declaring ${dead} would never apply — drop them or use a words or fallback rule`,
-			);
-		}
-		refuse(
-			`declares ${dead}, which its ${rule.match.kind} rule never reads — the field would be silently ignored at run time; drop them`,
-		);
-	}
-}
-
 /** The set's label heads its help section as the section's identity: one
  * line of visible text, and unique across the rule's sets — two sets
  * sharing one label would render two sections under one heading. */
@@ -814,6 +762,11 @@ function checkFlags(scan: RuleScan): void {
 			if (flag.name === "") {
 				refuse(
 					`declares an empty flag name — a flag token's name is everything after "--", so a token like "--=value" would resolve against this name instead of refusing as an unknown flag; name the flag`,
+				);
+			}
+			if (flag.name.includes("=")) {
+				refuse(
+					`declares the flag "${flag.name}" — a flag token's name is everything before the first "=", so a name containing "=" never resolves and the flag is unreachable; drop the "=" from the name`,
 				);
 			}
 			if (declared.has(flag.name)) {

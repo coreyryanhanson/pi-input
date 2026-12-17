@@ -1,4 +1,4 @@
-import { escape, scan, unescape } from "../src/command/parse.ts";
+import { escape, scan, unescape } from "../src/internal/parse.ts";
 import { describe, expect, test } from "vitest";
 
 /** The token-text view of `scan` — the shape the conformance rule is stated
@@ -71,7 +71,7 @@ describe("tokenize", () => {
 	// Ported verbatim from pi's fixture table for parseCommandArgs
 	// (pi/packages/coding-agent/test/prompt-templates.test.ts:356-459).
 	// MIT License, Copyright (c) 2026 Earendil Inc. The conformance rule
-	// these rows pin is stated in src/command/parse.ts.
+	// these rows pin is stated in src/internal/parse.ts.
 	const piFixtures: { name: string; input: string; tokens: string[] }[] = [
 		{
 			name: "space-separated arguments",

@@ -1,59 +1,35 @@
 import {
 	defineCommand,
 	defineGroup,
-	type Group,
 	route,
-	type Rule,
-	type Slot,
+	type Command,
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
 import { asError, asRun } from "./helpers.ts";
 
 // ---------------------------------------------------------------------------
-// The boundary: defineCommand/defineGroup normalise the authored spec, so
-// the value a handler holds matches the type it holds.
+// The boundary: defineCommand asserts the spec and returns it as declared —
+// the object a handler holds is the object that was declared. defineGroup is
+// the const-generic identity that keeps a nested group's ids and match kinds
+// literal; the attaching defineCommand asserts the whole tree.
 // ---------------------------------------------------------------------------
 
-describe("defineCommand: the boundary normalisation", () => {
-	const ruleOf = (group: Group, id: string): Rule => {
-		const rule = group.rules.find((entry) => entry.id === id);
-		if (rule === undefined) throw new Error(`no rule "${id}"`);
-		return rule;
-	};
-	const firstSlot = (rule: Rule): Slot | undefined => rule.slots?.at(0);
-
-	test("a bare string option normalises to the fixed option naming it; a declared option passes through", () => {
-		const spec = defineCommand({
-			name: "norm",
-			rules: [
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
-					slots: [
-						{
-							kind: "choice",
-							options: ["on", { kind: "free", name: "value" }],
-						},
-					],
-				},
-			],
-		});
-		expect(firstSlot(ruleOf(spec, "go"))).toEqual({
-			kind: "choice",
-			options: [
-				{ kind: "fixed", word: "on" },
-				{ kind: "free", name: "value" },
-			],
-		});
-	});
-
-	test("normalisation recurses through sub; ids and matches pass through verbatim", () => {
+describe("defineCommand: the boundary returns the spec as declared", () => {
+	test("the declared spec passes through unchanged, sub groups included", () => {
 		const inner = defineGroup({
 			rules: [
 				{
 					id: "leaf",
 					match: { kind: "words", word: "leaf" },
-					slots: [{ kind: "choice", options: ["a", "b"] }],
+					slots: [
+						{
+							kind: "choice",
+							options: [
+								{ kind: "fixed", word: "a" },
+								{ kind: "fixed", word: "b" },
+							],
+						},
+					],
 				},
 			],
 		});
@@ -67,33 +43,96 @@ describe("defineCommand: the boundary normalisation", () => {
 				},
 			],
 		});
-		expect(ruleOf(spec, "outer").match).toEqual({
-			kind: "words",
-			word: "outer",
-		});
-		const sub = ruleOf(spec, "outer").sub;
-		if (sub === undefined) throw new Error("no sub");
-		expect(firstSlot(ruleOf(sub, "leaf"))).toEqual({
-			kind: "choice",
-			options: [
-				{ kind: "fixed", word: "a" },
-				{ kind: "fixed", word: "b" },
-			],
-		});
+		expect(spec.rules[0]?.sub).toBe(inner);
 	});
 
-	test("routing reads the normalised options: the authored strings are the enum", () => {
+	test("routing reads the declared options: the declared words are the enum", () => {
 		const spec = defineCommand({
 			name: "norm",
 			rules: [
 				{
 					id: "go",
 					match: { kind: "words", word: "go" },
-					slots: [{ kind: "choice", options: ["on", "off"] }],
+					slots: [
+						{
+							kind: "choice",
+							options: [
+								{ kind: "fixed", word: "on" },
+								{ kind: "fixed", word: "off" },
+							],
+						},
+					],
 				},
 			],
 		});
 		expect(asRun(route(spec, "go on")).args).toEqual(["on"]);
 		expect(asError(route(spec, "go sideways")).reason).toBe("enum");
+	});
+});
+
+describe("defineCommand: the declared spec is frozen", () => {
+	test("every object and array of the declared tree is frozen", () => {
+		const spec: Command = defineCommand({
+			name: "frozen",
+			rules: [
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					slots: [
+						{
+							kind: "choice",
+							options: [
+								{ kind: "fixed", word: "on" },
+								{ kind: "fixed", word: "off" },
+							],
+						},
+					],
+				},
+				{
+					id: "family",
+					match: { kind: "words", word: "family" },
+					sub: defineGroup({
+						rules: [{ id: "leaf", match: { kind: "bare" } }],
+					}),
+				},
+			],
+		});
+		expect(Object.isFrozen(spec)).toBe(true);
+		expect(Object.isFrozen(spec.rules)).toBe(true);
+		for (const rule of spec.rules) {
+			expect(Object.isFrozen(rule)).toBe(true);
+			const slots = rule.slots;
+			if (slots !== undefined) {
+				expect(Object.isFrozen(slots)).toBe(true);
+				for (const slot of slots) {
+					expect(Object.isFrozen(slot)).toBe(true);
+					if (slot.kind === "choice") {
+						expect(Object.isFrozen(slot.options)).toBe(true);
+					}
+				}
+			}
+			if (rule.sub) {
+				expect(Object.isFrozen(rule.sub)).toBe(true);
+				expect(Object.isFrozen(rule.sub.rules)).toBe(true);
+				for (const nested of rule.sub.rules) {
+					expect(Object.isFrozen(nested)).toBe(true);
+				}
+			}
+		}
+	});
+
+	test("an in-place edit of the declared spec throws", () => {
+		const spec: Command = defineCommand({
+			name: "frozen",
+			rules: [{ id: "go", match: { kind: "words", word: "go" } }],
+		});
+		expect(() => {
+			spec.name = "renamed";
+		}).toThrow(TypeError);
+		for (const rule of spec.rules) {
+			expect(() => {
+				rule.id = "changed";
+			}).toThrow(TypeError);
+		}
 	});
 });

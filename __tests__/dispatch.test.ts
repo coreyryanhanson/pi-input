@@ -1,60 +1,14 @@
-import {
-	CommandPaths,
-	dispatch,
-	Handlers,
-	route,
-} from "../src/command/index.ts";
+import { CommandPaths, dispatch, Handlers } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
-import { asRun } from "./helpers.ts";
 import { web, notish } from "./specs.ts";
 
+interface Ctx {
+	notify: (message: string, level: string) => void;
+}
+
+const noop = async () => undefined;
+
 describe("path-typed dispatch", () => {
-	interface Ctx {
-		notify: (message: string, level: string) => void;
-	}
-
-	// The handlers under test are typed, not executed: every leaf needs a key
-	// so the record typechecks, and only `home` asserts behavior.
-	const noop = async () => undefined;
-
-	test("handlers[route.path] is a total lookup with no undefined branch", async () => {
-		const handlers: Handlers<typeof web, Ctx> = {
-			home: async (ctx, input) => {
-				ctx.notify(`home ${String(input.path)}`, "info");
-			},
-			on: noop,
-			off: noop,
-			learn: noop,
-			status: noop,
-			install: noop,
-			"profile/home": noop,
-			"profile/list": noop,
-			"profile/create": noop,
-			"profile/none": noop,
-			"profile/session": noop,
-			"profile/clear": noop,
-			"profile/clear-all": noop,
-			"profile/delete": noop,
-			"profile/prune": noop,
-			"profile/switch": noop,
-			"cookies/home": noop,
-			"cookies/list": noop,
-			"cookies/clear": noop,
-			"cookies/import": noop,
-			"cookies/export": noop,
-			"cookies/remove": noop,
-			"cookies/forget": noop,
-			unknown: noop,
-		};
-
-		const r = asRun(route(web, "cookies remove x --confirm"));
-		const handler = handlers[r.path];
-		await handler(
-			{ notify: () => undefined },
-			{ path: r.path, args: r.args, flags: r.flags, text: r.text },
-		);
-	});
-
 	test("a handler record missing a leaf path is a type error (compile-checked)", () => {
 		// tsc-only: the record omits "cookies/export", so this must not typecheck.
 		const incomplete = {
@@ -83,10 +37,6 @@ describe("path-typed dispatch", () => {
 });
 
 describe("dispatch", () => {
-	interface Ctx {
-		notify: (message: string, level: string) => void;
-	}
-	const noop = async () => undefined;
 	const ctx: Ctx = { notify: () => undefined };
 	const webNoop: Handlers<typeof web, Ctx> = {
 		home: noop,

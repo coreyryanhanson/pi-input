@@ -1,19 +1,29 @@
 /**
- * The renderers derived from the spec: usage, help text, pointers, and
- * descriptions. Every rendered string derives from the spec or from the
- * site the router rejected at, so nothing the user reads can diverge from
- * what routing accepts.
+ * The renderers derived from the spec: usage, help text, pointers,
+ * descriptions, and the route's default rendering. Every rendered string
+ * derives from the spec or from the site the router rejected at, so nothing
+ * the user reads can diverge from what routing accepts.
  *
  * `helpText` renders the block grammar — every chat-rendered help page is
  * blocks of one grammar derived from the spec (a leaf's page, a family's
- * page, the degraded floor). The collapsed projections (`usageLine`,
+ * page, an empty level's collapsed floor). The collapsed projections (`usageLine`,
  * `describeCommand`) are the constrained-context renderings of the same
  * forms, composed through the same derivation accessors so they cannot
  * drift.
  */
 
 import { addressOf, formOf, levelFormOf } from "./derive.ts";
-import { pointerFor } from "./messages.ts";
+import {
+	enumSlotMessage,
+	exclusiveFlagMessage,
+	expectedFormMessage,
+	flagValueMessage,
+	pointerFor,
+	tooManyArgsMessage,
+	unknownFlagMessage,
+	unknownInputMessage,
+	unclaimedTailMessage,
+} from "./messages.ts";
 import {
 	slotsOf,
 	type Command,
@@ -21,6 +31,8 @@ import {
 	type Group,
 	type Rule,
 } from "./spec.ts";
+import type { CommandNodePaths } from "./paths.ts";
+import type { NoticeRoute } from "./route.ts";
 
 /** The block grammar's indent: a block's form line and flag-section headers
  * sit one step beneath their heading, a section's members one step beneath
@@ -43,7 +55,7 @@ export interface HelpWording {
 
 /** The default tail sentence, teaching the contract in the reader's terms —
  * deliberately eliding the parser's edge cases, which stay documented in
- * README's tail section for the package's integrators. */
+ * the root README's tail section for the package's integrators. */
 export const DEFAULT_TAIL = "everything after `--` is treated as plain text.";
 
 /** The default footer line, closing every help page — the hint's `any`
@@ -82,7 +94,7 @@ function resolve(command: Command, path: string | undefined): ResolvedPath {
 		const rule = level.rules.find((r) => r.id === id);
 		if (rule === undefined) {
 			throw new Error(
-				`pi-input/command: help path "${path}" has no rule "${id}" under /${levelAddr}`,
+				`pi-input/command (${command.name}): help path "${path}" has no rule "${id}" under /${levelAddr}`,
 			);
 		}
 		if (rule.sub) {
@@ -91,7 +103,7 @@ function resolve(command: Command, path: string | undefined): ResolvedPath {
 		} else {
 			if (i < ids.length - 1) {
 				throw new Error(
-					`pi-input/command: help path "${path}" continues past leaf rule "${id}"`,
+					`pi-input/command (${command.name}): help path "${path}" continues past leaf rule "${id}"`,
 				);
 			}
 			const address = addressOf(rule, levelAddr);
@@ -107,8 +119,12 @@ function resolve(command: Command, path: string | undefined): ResolvedPath {
 }
 
 /** `"Usage: /web cookies remove <name>"` — the resolved path's grammar form.
- * The path is the route form (`cookies/remove`); omit it for the root. */
-export function usageLine(command: Command, path?: string): string {
+ * The path is the route form (`cookies/remove`), type-checked against the
+ * spec's rule paths (`CommandNodePaths`); omit it for the root. */
+export function usageLine<C extends Command>(
+	command: C,
+	path?: CommandNodePaths<C> | "",
+): string {
 	const { form } = resolve(command, path);
 	return `Usage: /${form}`;
 }
@@ -116,14 +132,60 @@ export function usageLine(command: Command, path?: string): string {
 /** The block page for the resolved path: a leaf rule's page when the path
  * ends at one, the level's page otherwise. `wording` replaces the two
  * library-owned default sentences; the structure stays the library's. */
-export function helpText(
-	command: Command,
-	path?: string,
+export function helpText<C extends Command>(
+	command: C,
+	path?: CommandNodePaths<C> | "",
 	wording: HelpWording = {},
 ): string {
 	const { level, levelAddr, rule } = resolve(command, path);
 	if (rule !== undefined) return rulePage(rule, levelAddr, wording);
 	return levelPage(level, levelAddr, wording);
+}
+
+/** The route's default rendering — the one prose owner for help and error
+ * routes: `helpText` for a help route (`wording` forwarded), the reason's
+ * default sentence for an error route. A caller owning its wording renders
+ * from the route's structure instead — `address`, `form`, and the reason's
+ * detail; the default renderer is the fallback. The switch covers every
+ * reason `ErrorReason` carries; a new one fails to compile here until its
+ * sentence is decided. */
+export function renderRoute<C extends Command>(
+	command: C,
+	route: NoticeRoute<C>,
+	wording: HelpWording = {},
+): string {
+	if (route.kind === "help") return helpText(command, route.path, wording);
+	switch (route.reason) {
+		case "unknown-flag":
+			return unknownFlagMessage(
+				route,
+				route.token,
+				route.knownOn,
+				route.levelAddress,
+			);
+		case "exclusive":
+			return exclusiveFlagMessage(route, route.names);
+		case "missing-value":
+		case "empty-value":
+			return flagValueMessage(route, route);
+		case "enum":
+			return enumSlotMessage(route, route.slot);
+		case "incomplete-glyph":
+		case "missing":
+			return expectedFormMessage(route);
+		case "arity":
+			return tooManyArgsMessage(route);
+		case "unknown-input":
+		case "reserved":
+			return unknownInputMessage(route);
+		case "unclaimed-tail":
+			return unclaimedTailMessage(route);
+	}
+}
+
+/** Closes a page's lines with the blank line and footer hint. */
+function close(lines: string[], wording: HelpWording): void {
+	lines.push("", wording.footer ?? DEFAULT_FOOTER);
 }
 
 /** A rule's own page: the heading `name — summary`, the declared `details`
@@ -133,7 +195,7 @@ export function helpText(
  * the rule itself included. */
 function rulePage(rule: Rule, levelAddr: string, wording: HelpWording): string {
 	const lines = blockLines(rule, levelAddr, wording, true);
-	lines.push("", wording.footer ?? DEFAULT_FOOTER);
+	close(lines, wording);
 	return lines.join("\n");
 }
 
@@ -147,7 +209,6 @@ function levelPage(
 	levelAddr: string,
 	wording: HelpWording,
 ): string {
-	// The bare block leads the page; the rest render in declaration order.
 	const ordered = [
 		...level.rules.filter((rule) => rule.match.kind === "bare"),
 		...level.rules.filter((rule) => rule.match.kind !== "bare"),
@@ -156,7 +217,7 @@ function levelPage(
 		const lines = [`Usage: /${levelFormOf(level, levelAddr)}`];
 		if (level.notes !== undefined && level.notes.length > 0)
 			lines.push("", ...level.notes);
-		lines.push("", wording.footer ?? DEFAULT_FOOTER);
+		close(lines, wording);
 		return lines.join("\n");
 	}
 	const lines: string[] = [];
@@ -166,7 +227,7 @@ function levelPage(
 	}
 	if (level.notes !== undefined && level.notes.length > 0)
 		lines.push("", ...level.notes);
-	lines.push("", wording.footer ?? DEFAULT_FOOTER);
+	close(lines, wording);
 	return lines.join("\n");
 }
 
@@ -202,10 +263,9 @@ function blockLines(
  * below it). The chain always yields for a rendered rule: validation refuses
  * a fallback whose first slot is a choice, requires a word-prefix rule's
  * slot 0, requires a choice match's `label`, and the bare rule's level always
- * names. An unvalidated spec's missing slot degrades to `""` like the
- * grammar derivation does. A declared freeform label is no heading source —
+ * names. A declared freeform label is no heading source —
  * its one role is the tail's grammar token. */
-export function blockNameOf(rule: Rule, levelName: string): string {
+function blockNameOf(rule: Rule, levelName: string): string {
 	if (rule.match.kind === "words") return rule.match.word;
 	if (rule.match.kind === "choice") return rule.match.label;
 	if (rule.match.kind === "bare") return levelName;
@@ -213,14 +273,11 @@ export function blockNameOf(rule: Rule, levelName: string): string {
 	return first !== undefined && first.kind === "word" ? first.name : "";
 }
 
-/** The block heading `name — summary`, degrading to the name alone when no
- * summary is declared. Validation refuses an empty or multi-line summary;
- * an unvalidated spec degrades to the name alone. */
+/** The block heading `name — summary`, the name alone when no summary is
+ * declared; validation refuses an empty or multi-line summary. */
 function headingOf(rule: Rule, levelName: string): string {
 	const name = blockNameOf(rule, levelName);
-	return rule.summary !== undefined && rule.summary !== ""
-		? `${name} — ${rule.summary}`
-		: name;
+	return rule.summary !== undefined ? `${name} — ${rule.summary}` : name;
 }
 
 /** The level's own name: the address's last segment — `command.name` at the
@@ -263,9 +320,13 @@ function memberLine(flag: Flag): string {
 
 /** `See: /web cookies --help.` — the standard error pointer, built on the
  * typed address so the pointer routes back when typed. The path is the route
- * form (`cookies/remove`); omit it for the root. Like the other renderers it
- * resolves against the spec, so a malformed path throws. */
-export function pointer(command: Command, path?: string): string {
+ * form (`cookies/remove`), type-checked like the other renderers'; omit it
+ * for the root. Resolve still refuses a malformed path at runtime, guarding
+ * dynamically built strings. */
+export function pointer<C extends Command>(
+	command: C,
+	path?: CommandNodePaths<C> | "",
+): string {
 	const { address } = resolve(command, path);
 	return pointerFor(address);
 }

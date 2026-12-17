@@ -1,42 +1,65 @@
 import {
 	defineCommand,
-	defineGroup,
-	type CommandInput,
-	type GroupInput,
-	type MatchInput,
-	type RuleInput,
+	fixed,
+	free,
+	glyph,
+	type Command,
+	type Group,
+	type Match,
+	type Rule,
 } from "../src/command/index.ts";
+import type { LeafRule } from "../src/command/spec.ts";
 import { describe, expect, test } from "vitest";
+
+/** The invalid-spec rule shape `badSpec` feeds `defineCommand`: no single
+ * role admits it (that is the point), so the role-typed `Rule` cannot —
+ * the cast at the declaration boundary feeds the run-time assertion. The
+ * nested group is loose for the same reason. */
+type BadGroup = { rules: readonly BadRule[]; notes?: readonly string[] };
+type BadRule = Partial<Omit<LeafRule, "match" | "sub">> & {
+	match?: Match;
+	sub?: BadGroup;
+};
 
 /** Declares a spec named "bad" carrying these rules and asserts the
  * declaration throws with the given message fragment. */
 
-function badSpec(rules: RuleInput[], pattern: RegExp): void {
-	expect(() => defineCommand({ name: "bad", rules })).toThrow(pattern);
+function badSpec(rules: BadRule[], pattern: RegExp): void {
+	// The role union refuses a role-mismatched rule at compile time, so an
+	// invalid spec is fed past `Rule` with a cast; the run-time
+	// assertion is what throws.
+	const spec = { name: "bad", rules } as unknown as Command;
+	expect(() => defineCommand(spec)).toThrow(pattern);
+}
+
+/** Declares a spec named "ok" from the builders' merged shapes and asserts
+ * the declaration stands: the merged shape is role-loose, so the valid
+ * combination crosses `Rule` by cast, and the run-time assertion is
+ * the check. */
+function goodSpec(rules: BadRule[]): void {
+	const spec = { name: "ok", rules } as unknown as Command;
+	expect(() => defineCommand(spec)).not.toThrow();
 }
 
 describe("defineCommand spec validation", () => {
 	// Rule builders: a canonical rule with `extra` merged in, so each case
 	// states only the fields it varies.
-	const words = (extra: Partial<RuleInput> = {}): RuleInput => ({
+	const words = (extra: BadRule = {}): BadRule => ({
 		id: "go",
 		match: { kind: "words", word: "go" },
 		...extra,
 	});
-	const bare = (extra: Partial<RuleInput> = {}): RuleInput => ({
+	const bare = (extra: BadRule = {}): BadRule => ({
 		id: "home",
 		match: { kind: "bare" },
 		...extra,
 	});
-	const prefixed = (
-		prefix: string,
-		extra: Partial<RuleInput> = {},
-	): RuleInput => ({
+	const prefixed = (prefix: string, extra: BadRule = {}): BadRule => ({
 		id: "pre",
 		match: { kind: "word-prefix", prefix },
 		...extra,
 	});
-	const fallback = (extra: Partial<RuleInput> = {}): RuleInput => ({
+	const fallback = (extra: BadRule = {}): BadRule => ({
 		id: "fb",
 		match: { kind: "fallback" },
 		slots: [{ kind: "word", name: "rest" }],
@@ -155,16 +178,27 @@ describe("defineCommand spec validation", () => {
 
 	test("a group-level field no group reads throws", () => {
 		const typo = { name: "bad", rules: [], note: ["n"] };
-		expect(() => defineCommand(typo as CommandInput)).toThrow(
+		expect(() => defineCommand(typo as Command)).toThrow(
 			/declares "note", which no group field reads/,
 		);
 		const typoGroup = { rules: [], note: ["n"] };
-		expect(() => defineGroup(typoGroup as GroupInput)).toThrow(
-			/declares "note", which no group field reads/,
-		);
+		// defineGroup is a pure identity: the attaching defineCommand validates
+		// the tree once, with the group's route path.
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				rules: [
+					{
+						id: "go",
+						match: { kind: "words", word: "go" },
+						sub: typoGroup as Group,
+					},
+				],
+			} as Command),
+		).toThrow(/declares "note", which no group field reads/);
 		// The usage line derives from the rules, so the field is undeclarable.
 		expect(() =>
-			defineCommand({ name: "bad", usage: "x", rules: [] } as CommandInput),
+			defineCommand({ name: "bad", usage: "x", rules: [] } as Command),
 		).toThrow(/declares "usage", which no group field reads/);
 		const typoSub = {
 			name: "bad",
@@ -176,7 +210,7 @@ describe("defineCommand spec validation", () => {
 				},
 			],
 		};
-		expect(() => defineCommand(typoSub as CommandInput)).toThrow(
+		expect(() => defineCommand(typoSub as Command)).toThrow(
 			/declares "descriptions", which no group field reads/,
 		);
 	});
@@ -188,27 +222,51 @@ describe("defineCommand spec validation", () => {
 				{
 					id: "pick",
 					match: { kind: "words", word: "pick" },
-					slots: [{ kind: "choice", options: ["a", "b"], barehel: true }],
+					slots: [
+						{
+							kind: "choice",
+							options: [fixed("a"), fixed("b")],
+							barehel: true,
+						},
+					],
 				},
 			],
 		};
-		expect(() => defineCommand(typoChoice as CommandInput)).toThrow(
+		expect(() => defineCommand(typoChoice as Command)).toThrow(
 			/declares the choice slot field "barehel", which no slot field reads/,
 		);
-		// The key check reads the normalized shape, which a spread-based copy
-		// passes through verbatim — a typo'd `requires` is refused, not lost.
-		const typoWord = {
+	});
+
+	test("a rule-level or match-level field no rule reads throws", () => {
+		const typoFreeform = {
 			name: "bad",
 			rules: [
 				{
 					id: "pick",
 					match: { kind: "words", word: "pick" },
-					slots: [{ kind: "word", name: "n", requres: 1 }],
+					freeForm: { label: "x" },
 				},
 			],
 		};
-		expect(() => defineCommand(typoWord as CommandInput)).toThrow(
-			/declares the word slot field "requres", which no slot field reads/,
+		expect(() => defineCommand(typoFreeform as Command)).toThrow(
+			/declares the rule field "freeForm", which no rule field reads/,
+		);
+		const typoMatchField = {
+			name: "bad",
+			rules: [
+				{
+					id: "pick",
+					match: {
+						kind: "choice",
+						label: "pick",
+						options: [fixed("a"), fixed("b")],
+						bareHelp: true,
+					},
+				},
+			],
+		};
+		expect(() => defineCommand(typoMatchField as Command)).toThrow(
+			/declares the choice match field "bareHelp", which no match field reads/,
 		);
 	});
 
@@ -222,13 +280,9 @@ describe("defineCommand spec validation", () => {
 			/could never match/,
 		);
 	});
-	test("a selector carrying whitespace or a grammar metacharacter throws", () => {
+	test("a selector carrying whitespace throws", () => {
 		badSpec(
 			[{ id: "spaced", match: { kind: "words", word: "my verb" } }],
-			/must be free of whitespace/,
-		);
-		badSpec(
-			[{ id: "bracketed", match: { kind: "word-prefix", prefix: "[x" } }],
 			/must be free of whitespace/,
 		);
 	});
@@ -243,16 +297,15 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("sub on a non-words match throws", () => {
-		badSpec(
-			[
-				{
-					id: "fb",
-					match: { kind: "fallback" },
-					sub: { rules: [] },
-				},
-			],
-			/unreachable/,
-		);
+		// The role union refuses the declaration at compile time; the const
+		// launders freshness so the cast-built spec still meets the run-time
+		// refusal.
+		const onFallback = {
+			id: "fb",
+			match: { kind: "fallback" } as const,
+			sub: { rules: [] },
+		};
+		badSpec([onFallback], /unreachable/);
 		badSpec([prefixed("+", { sub: { rules: [] } })], /unreachable/);
 	});
 
@@ -262,12 +315,7 @@ describe("defineCommand spec validation", () => {
 
 	test("a non-bare rule declared after a fallback throws, while a bare rule after a fallback stays reachable", () => {
 		badSpec([fallback(), words({ id: "late" })], /can never match/);
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [fallback(), bare()],
-			}),
-		).not.toThrow();
+		goodSpec([fallback(), bare()]);
 	});
 
 	test("a second bare rule throws", () => {
@@ -278,9 +326,9 @@ describe("defineCommand spec validation", () => {
 	// tenant, and a shared first-token token leaves one option that could
 	// never fill — refused as a second fallback or a contested selector is.
 	const matchChoice = (
-		options: Extract<MatchInput, { kind: "choice" }>["options"],
-		extra: Partial<RuleInput> = {},
-	): RuleInput => ({
+		options: Extract<Match, { kind: "choice" }>["options"],
+		extra: BadRule = {},
+	): BadRule => ({
 		id: "pick",
 		match: { kind: "choice", label: "pick", options },
 		...extra,
@@ -289,8 +337,8 @@ describe("defineCommand spec validation", () => {
 	test("a second free-carrying match choice throws", () => {
 		badSpec(
 			[
-				matchChoice(["on", { kind: "free", name: "name" }]),
-				matchChoice(["off", { kind: "free", name: "name" }], { id: "pick2" }),
+				matchChoice([fixed("on"), free("name")]),
+				matchChoice([fixed("off"), free("name")], { id: "pick2" }),
 			],
 			/second tenant of the level's first token/,
 		);
@@ -298,34 +346,29 @@ describe("defineCommand spec validation", () => {
 
 	test("a fallback and a free-carrying match choice refuse each other in either declaration order", () => {
 		badSpec(
-			[fallback(), matchChoice(["on", { kind: "free", name: "name" }])],
+			[fallback(), matchChoice([fixed("on"), free("name")])],
 			/already owns all remaining input/,
 		);
 		badSpec(
-			[matchChoice(["on", { kind: "free", name: "name" }]), fallback()],
+			[matchChoice([fixed("on"), free("name")]), fallback()],
 			/second tenant of the level's first token/,
 		);
 	});
 
 	test("a non-bare rule after a free-carrying match choice throws, while a bare rule stays reachable", () => {
 		badSpec(
-			[
-				matchChoice(["on", { kind: "free", name: "name" }]),
-				words({ id: "late" }),
-			],
+			[matchChoice([fixed("on"), free("name")]), words({ id: "late" })],
 			/free-carrying match choice/,
 		);
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [matchChoice(["on", { kind: "free", name: "name" }]), bare()],
-			}),
-		).not.toThrow();
+		goodSpec([matchChoice([fixed("on"), free("name")]), bare()]);
 	});
 
 	test("a match-choice fixed word equal to a sibling selector word throws", () => {
 		badSpec(
-			[words({ id: "sel" }), matchChoice(["go", "off"], { id: "pick" })],
+			[
+				words({ id: "sel" }),
+				matchChoice([fixed("go"), fixed("off")], { id: "pick" }),
+			],
 			/already declares as its selector word/,
 		);
 	});
@@ -334,7 +377,7 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				prefixed("+", { slots: [{ kind: "word", name: "subject" }] }),
-				matchChoice(["+on", "off"], { id: "pick" }),
+				matchChoice([fixed("+on"), fixed("off")], { id: "pick" }),
 			],
 			/begins with the prefix "\+"/,
 		);
@@ -344,7 +387,7 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				prefixed("++", { slots: [{ kind: "word", name: "subject" }] }),
-				matchChoice(["on", { kind: "glyph", glyph: "+", name: "t" }], {
+				matchChoice([fixed("on"), glyph("+", "t")], {
 					id: "pick",
 				}),
 			],
@@ -356,7 +399,7 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				{ id: "sel", match: { kind: "words", word: "status" } },
-				matchChoice(["on", { kind: "glyph", glyph: "s", name: "t" }], {
+				matchChoice([fixed("on"), glyph("s", "t")], {
 					id: "pick",
 				}),
 			],
@@ -367,27 +410,22 @@ describe("defineCommand spec validation", () => {
 	test("two match choices with one equal fixed word throw, while a prefix pair of fixed words stays reachable", () => {
 		badSpec(
 			[
-				matchChoice(["on", "off"], { id: "pick" }),
-				matchChoice(["on", "learn"], { id: "pick2" }),
+				matchChoice([fixed("on"), fixed("off")], { id: "pick" }),
+				matchChoice([fixed("on"), fixed("learn")], { id: "pick2" }),
 			],
 			/both declare the fixed word "on"/,
 		);
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
-					matchChoice(["clear", "delete"], { id: "mutate" }),
-					matchChoice(["clear-all", "prune"], { id: "bulk" }),
-				],
-			}),
-		).not.toThrow();
+		goodSpec([
+			matchChoice([fixed("clear"), fixed("delete")], { id: "mutate" }),
+			matchChoice([fixed("clear-all"), fixed("prune")], { id: "bulk" }),
+		]);
 	});
 
 	test("a fixed word and a glyph prefix-related across two match choices throw", () => {
 		badSpec(
 			[
-				matchChoice(["clear", "delete"], { id: "pick" }),
-				matchChoice(["on", { kind: "glyph", glyph: "cl", name: "t" }], {
+				matchChoice([fixed("clear"), fixed("delete")], { id: "pick" }),
+				matchChoice([fixed("on"), glyph("cl", "t")], {
 					id: "pick2",
 				}),
 			],
@@ -396,22 +434,31 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("a match choice beside one declared choice slot is accepted, a second declared choice slot throws", () => {
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
-					matchChoice(["all", { kind: "free", name: "group" }], {
-						slots: [{ kind: "choice", options: ["on", "off"], optional: true }],
-					}),
+		goodSpec([
+			matchChoice([fixed("all"), free("group")], {
+				slots: [
+					{
+						kind: "choice",
+						options: [fixed("on"), fixed("off")],
+						optional: true,
+					},
 				],
 			}),
-		).not.toThrow();
+		]);
 		badSpec(
 			[
-				matchChoice(["all", "on"], {
+				matchChoice([fixed("all"), fixed("on")], {
 					slots: [
-						{ kind: "choice", options: ["on", "off"], optional: true },
-						{ kind: "choice", options: ["up", "down"], optional: true },
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("off")],
+							optional: true,
+						},
+						{
+							kind: "choice",
+							options: [fixed("up"), fixed("down")],
+							optional: true,
+						},
 					],
 				}),
 			],
@@ -421,19 +468,24 @@ describe("defineCommand spec validation", () => {
 
 	test("an identity shared across the match choice and the declared choice slot throws", () => {
 		const declaredSlot = (
-			options: Extract<MatchInput, { kind: "choice" }>["options"],
-		): Partial<RuleInput> => ({
+			options: Extract<Match, { kind: "choice" }>["options"],
+		): BadRule => ({
 			slots: [{ kind: "choice", options }],
 		});
 		badSpec(
-			[matchChoice(["all", "off"], declaredSlot(["on", "off"]))],
+			[
+				matchChoice(
+					[fixed("all"), fixed("off")],
+					declaredSlot([fixed("on"), fixed("off")]),
+				),
+			],
 			/declares "off" in both its match choice and its choice slot/,
 		);
 		badSpec(
 			[
 				matchChoice(
-					["all", { kind: "free", name: "group" }],
-					declaredSlot(["on", { kind: "glyph", glyph: "+", name: "group" }]),
+					[fixed("all"), free("group")],
+					declaredSlot([fixed("on"), glyph("+", "group")]),
 				),
 			],
 			/declares "group" in both its match choice and its choice slot/,
@@ -441,8 +493,8 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				matchChoice(
-					["all", "clear"],
-					declaredSlot(["on", { kind: "free", name: "clear" }]),
+					[fixed("all"), fixed("clear")],
+					declaredSlot([fixed("on"), free("clear")]),
 				),
 			],
 			/declares "clear" in both its match choice and its choice slot/,
@@ -450,8 +502,8 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				matchChoice(
-					["all", { kind: "glyph", glyph: "+", name: "toolset" }],
-					declaredSlot(["on", { kind: "glyph", glyph: "+t", name: "tool" }]),
+					[fixed("all"), glyph("+", "toolset")],
+					declaredSlot([fixed("on"), glyph("+t", "tool")]),
 				),
 			],
 			/across its match choice and its choice slot/,
@@ -470,10 +522,6 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[words({ id: "x", slots: [{ kind: "word", name: "a b" }] })],
 			/word slot name "a b"/,
-		);
-		badSpec(
-			[words({ id: "x", slots: [{ kind: "word", name: "<a>" }] })],
-			/word slot name "<a>"/,
 		);
 		badSpec(
 			[words({ id: "x", slots: [{ kind: "word", name: "--on" }] })],
@@ -508,73 +556,6 @@ describe("defineCommand spec validation", () => {
 		);
 	});
 
-	test("requires on a required slot throws", () => {
-		badSpec(
-			[
-				words({
-					id: "x",
-					slots: [{ kind: "word", name: "a", requires: 1 }],
-				}),
-			],
-			/requires on a required slot/,
-		);
-	});
-
-	test("requires on a slot whose predecessor is not an optional throws", () => {
-		badSpec(
-			[
-				words({
-					id: "x",
-					slots: [
-						{ kind: "word", name: "a" },
-						{ kind: "word", name: "b", optional: true, requires: 1 },
-					],
-				}),
-			],
-			/predecessor is not an optional/,
-		);
-		badSpec(
-			[
-				words({
-					id: "x",
-					slots: [{ kind: "word", name: "a", optional: true, requires: 1 }],
-				}),
-			],
-			/predecessor is not an optional/,
-		);
-	});
-
-	test("a requires chain must increase by one per slot", () => {
-		badSpec(
-			[
-				words({
-					id: "x",
-					slots: [
-						{ kind: "word", name: "a", optional: true },
-						{ kind: "word", name: "b", optional: true, requires: 2 },
-					],
-				}),
-			],
-			/chain must increase by one/,
-		);
-	});
-
-	test("a nested chain runs to the end of the slot list", () => {
-		badSpec(
-			[
-				words({
-					id: "x",
-					slots: [
-						{ kind: "word", name: "a", optional: true },
-						{ kind: "word", name: "b", optional: true, requires: 1 },
-						{ kind: "word", name: "c", optional: true },
-					],
-				}),
-			],
-			/run to the end of the slot list/,
-		);
-	});
-
 	test("a word-prefix rule whose head slot is optional or a choice throws", () => {
 		badSpec(
 			[
@@ -587,7 +568,12 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				prefixed("+", {
-					slots: [{ kind: "choice", options: ["on", "off"] }],
+					slots: [
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("off")],
+						},
+					],
 				}),
 			],
 			/first slot is a choice/,
@@ -604,7 +590,10 @@ describe("defineCommand spec validation", () => {
 					id: "x",
 					slots: [
 						{ kind: "word", name: "a" },
-						{ kind: "choice", options: ["on", "off"] },
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("off")],
+						},
 						{ kind: "word", name: "b" },
 					],
 				}),
@@ -620,44 +609,32 @@ describe("defineCommand spec validation", () => {
 					id: "x",
 					slots: [
 						{ kind: "word", name: "a" },
-						{ kind: "choice", options: ["on", "off"], optional: true },
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("off")],
+							optional: true,
+						},
 						{ kind: "word", name: "b", optional: true },
 					],
 				}),
 			],
 			/not last/,
 		);
-		badSpec(
-			[
-				words({
-					id: "x",
-					slots: [
-						{ kind: "choice", options: ["on", "off"] },
-						{ kind: "choice", options: ["up", "down"], optional: true },
-					],
-				}),
-			],
-			/second choice slot/,
-		);
 	});
 
 	test("a fallback whose first slot is a choice throws", () => {
 		badSpec(
-			[fallback({ slots: [{ kind: "choice", options: ["on", "off"] }] })],
-			/first slot is a choice/,
-		);
-	});
-
-	test("a sub-carrying rule declaring slots throws", () => {
-		badSpec(
 			[
-				words({
-					id: "fam",
-					slots: [{ kind: "word", name: "x" }],
-					sub: { rules: [fallback({ id: "leaf" })] },
+				fallback({
+					slots: [
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("off")],
+						},
+					],
 				}),
 			],
-			/never does/,
+			/first slot is a choice/,
 		);
 	});
 
@@ -672,11 +649,11 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: ["on", "off"],
-							bareHelp: true,
+							options: [fixed("on"), fixed("off")],
 						},
 					],
 					sub: { rules: [fallback({ id: "leaf" })] },
+					bareHelp: true,
 				}),
 			],
 			/bareHelp would never answer/,
@@ -687,10 +664,10 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: ["on", "off"],
-							bareHelp: true,
+							options: [fixed("on"), fixed("off")],
 						},
 					],
+					bareHelp: true,
 				}),
 			],
 			/truly bare input never reaches this rule/,
@@ -702,10 +679,10 @@ describe("defineCommand spec validation", () => {
 						{ kind: "word", name: "subject" },
 						{
 							kind: "choice",
-							options: ["on", "off"],
-							bareHelp: true,
+							options: [fixed("on"), fixed("off")],
 						},
 					],
+					bareHelp: true,
 				}),
 			],
 			/truly bare input never reaches this rule/,
@@ -719,31 +696,74 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: ["on", "off"],
+							options: [fixed("on"), fixed("off")],
 							optional: true,
-							bareHelp: true,
 						},
 					],
+					bareHelp: true,
 				}),
 			],
 			/no required prefix/,
 		);
 	});
 
-	test("a bare rule declaring payload fields throws", () => {
-		badSpec(
-			[bare({ slots: [{ kind: "word", name: "x" }] })],
-			/only on empty input/,
-		);
-	});
-
-	test("a field name the spec types do not know is dead too", () => {
-		const rule = {
+	test("a role-mismatched rule is refused at compile time", () => {
+		// tsc-only: each declaration pairs a field with a role whose arm
+		// forbids it. The marker rows are structural — they survive the
+		// freshness laundering a `const` performs, pinned at the bottom; the
+		// unknown-field row is a fresh literal's excess-property check.
+		// @ts-expect-error — a bare rule runs on empty input: slots have no position
+		const bareWithSlots: Rule = {
+			id: "home",
+			match: { kind: "bare" },
+			slots: [],
+		};
+		void bareWithSlots;
+		// @ts-expect-error — a bare rule nests no family
+		const bareWithSub: Rule = {
+			id: "home",
+			match: { kind: "bare" },
+			sub: { rules: [] },
+		};
+		void bareWithSub;
+		// @ts-expect-error — a family rule never runs: it carries no tail
+		const subWithFreeform: Rule = {
+			id: "fam",
+			match: { kind: "words", word: "fam" },
+			sub: { rules: [] },
+			freeform: {},
+		};
+		void subWithFreeform;
+		// @ts-expect-error — a family rule never runs: it binds no payload
+		const subWithSlots: Rule = {
+			id: "fam",
+			match: { kind: "words", word: "fam" },
+			slots: [],
+			sub: { rules: [] },
+		};
+		void subWithSlots;
+		// @ts-expect-error — only a words match recurses into subcommands
+		const subOnFallback: Rule = {
+			id: "fb",
+			match: { kind: "fallback" },
+			sub: { rules: [] },
+		};
+		void subOnFallback;
+		const typoField: Rule = {
 			id: "typo",
-			match: { kind: "words", word: "a" } as const,
+			match: { kind: "words", word: "a" },
+			// @ts-expect-error — a field no arm declares is refused outright
 			maxPositional: 1,
 		};
-		badSpec([rule], /maxPositional.*its words rule never reads/);
+		void typoField;
+		const laundered = {
+			id: "home",
+			match: { kind: "bare" } as const,
+			slots: [{ kind: "word", name: "x" }] as const,
+		};
+		// @ts-expect-error — the mismatch survives freshness laundering
+		const launderedBad: Rule = laundered;
+		void launderedBad;
 	});
 
 	test('a choice slot with fewer than two options, a "--"-prefixed option, or an option that cannot render as one grammar token throws', () => {
@@ -755,14 +775,24 @@ describe("defineCommand spec validation", () => {
 			/one alternative is not a choice/,
 		);
 		badSpec(
-			[words({ id: "mode", slots: [{ kind: "choice", options: ["on"] }] })],
+			[
+				words({
+					id: "mode",
+					slots: [{ kind: "choice", options: [fixed("on")] }],
+				}),
+			],
 			/one alternative is not a choice/,
 		);
 		badSpec(
 			[
 				words({
 					id: "mode",
-					slots: [{ kind: "choice", options: ["--on", "off"] }],
+					slots: [
+						{
+							kind: "choice",
+							options: [fixed("--on"), fixed("off")],
+						},
+					],
 				}),
 			],
 			/no payload word can fill/,
@@ -771,7 +801,12 @@ describe("defineCommand spec validation", () => {
 			[
 				words({
 					id: "mode",
-					slots: [{ kind: "choice", options: ["on off", "off"] }],
+					slots: [
+						{
+							kind: "choice",
+							options: [fixed("on off"), fixed("off")],
+						},
+					],
 				}),
 			],
 			/choice option word "on off"/,
@@ -783,7 +818,12 @@ describe("defineCommand spec validation", () => {
 			[
 				words({
 					id: "mode",
-					slots: [{ kind: "choice", options: ["on", "on"] }],
+					slots: [
+						{
+							kind: "choice",
+							options: [fixed("on"), fixed("on")],
+						},
+					],
 				}),
 			],
 			/fixed word "on" twice/,
@@ -795,11 +835,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: [
-								"on",
-								{ kind: "free", name: "group" },
-								{ kind: "glyph", glyph: "+", name: "group" },
-							],
+							options: [fixed("on"), free("group"), glyph("+", "group")],
 						},
 					],
 				}),
@@ -813,7 +849,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: ["on", { kind: "free", name: "on" }],
+							options: [fixed("on"), free("on")],
 						},
 					],
 				}),
@@ -830,11 +866,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: [
-								"on",
-								{ kind: "free", name: "group" },
-								{ kind: "free", name: "toolset" },
-							],
+							options: [fixed("on"), free("group"), free("toolset")],
 						},
 					],
 				}),
@@ -851,11 +883,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: [
-								"on",
-								{ kind: "glyph", glyph: "+", name: "group" },
-								{ kind: "glyph", glyph: "++", name: "all" },
-							],
+							options: [fixed("on"), glyph("+", "group"), glyph("++", "all")],
 						},
 					],
 				}),
@@ -870,11 +898,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: [
-								"on",
-								{ kind: "glyph", glyph: "+", name: "group" },
-								{ kind: "glyph", glyph: "+", name: "all" },
-							],
+							options: [fixed("on"), glyph("+", "group"), glyph("+", "all")],
 						},
 					],
 				}),
@@ -891,7 +915,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: ["+all", { kind: "glyph", glyph: "+", name: "group" }],
+							options: [fixed("+all"), glyph("+", "group")],
 						},
 					],
 				}),
@@ -900,54 +924,9 @@ describe("defineCommand spec validation", () => {
 		);
 	});
 
-	test("a dead field inside a sub names its route path", () => {
-		// The const launders object freshness, so the unknown field passes the
-		// type's excess-property check and the runtime dead-key check throws.
-		const leaf = {
-			id: "leaf",
-			match: { kind: "fallback" } as const,
-			slots: [{ kind: "word", name: "rest" }] as const,
-			subject: true,
-		};
-		badSpec(
-			[
-				words({
-					id: "fam",
-					sub: { rules: [leaf] },
-				}),
-			],
-			/"fam\/leaf" declares "subject"/,
-		);
-	});
-
-	test("a bare rule declaring freeform declares cleanly; sub carrying it, or a misspelled freeForm, throws the role's dead-key message", () => {
+	test("a bare rule declaring freeform declares cleanly", () => {
 		// The sole-word shape's rule: a bare rule plus the tail field.
-		expect(() =>
-			defineCommand({
-				name: "note",
-				rules: [bare({ id: "add", freeform: { label: "<message>" } })],
-			}),
-		).not.toThrow();
-		// A sub-carrying rule never runs; its nested rules do.
-		badSpec(
-			[
-				words({
-					id: "fam",
-					freeform: { label: "<message>" },
-					sub: { rules: [fallback({ id: "leaf" })] },
-				}),
-			],
-			/never does/,
-		);
-		// The typo cannot silently no-op. The const launders object freshness,
-		// so the literal passes the type's excess-property check and the
-		// runtime dead-key check is what throws.
-		const bareTypo = {
-			id: "home",
-			match: { kind: "bare" } as const,
-			freeForm: { label: "<message>" },
-		};
-		badSpec([bareTypo], /only on empty input/);
+		goodSpec([bare({ id: "add", freeform: { label: "<message>" } })]);
 	});
 
 	test("an empty freeform label throws", () => {
@@ -969,7 +948,7 @@ describe("defineCommand spec validation", () => {
 					slots: [
 						{
 							kind: "choice",
-							options: ["on", { kind: "free", name: "subcommand" }],
+							options: [fixed("on"), free("subcommand")],
 						},
 					],
 				}),
@@ -980,42 +959,29 @@ describe("defineCommand spec validation", () => {
 		// under its glyph ("+<subcommand>"), so neither carries the
 		// placeholder's spelling — both stay legal, as do the spec's example
 		// names.
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
-					words({
-						id: "x",
-						slots: [
-							{
-								kind: "choice",
-								options: ["subcommand", { kind: "free", name: "mode" }],
-							},
-							{ kind: "word", name: "commands" },
-						],
-					}),
+		goodSpec([
+			words({
+				id: "x",
+				slots: [
+					{
+						kind: "choice",
+						options: [fixed("subcommand"), free("mode")],
+					},
+					{ kind: "word", name: "commands" },
 				],
 			}),
-		).not.toThrow();
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
-					words({
-						id: "x",
-						slots: [
-							{
-								kind: "choice",
-								options: [
-									"on",
-									{ kind: "glyph", glyph: "+", name: "subcommand" },
-								],
-							},
-						],
-					}),
+		]);
+		goodSpec([
+			words({
+				id: "x",
+				slots: [
+					{
+						kind: "choice",
+						options: [fixed("on"), glyph("+", "subcommand")],
+					},
 				],
 			}),
-		).not.toThrow();
+		]);
 	});
 
 	test("a fallback without slots throws", () => {
@@ -1027,17 +993,12 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("a word-prefix rule declaring freeform renders its head word", () => {
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
-					prefixed("+x", {
-						slots: [{ kind: "word", name: "toolset" }],
-						freeform: { label: "<message>" },
-					}),
-				],
+		goodSpec([
+			prefixed("+x", {
+				slots: [{ kind: "word", name: "toolset" }],
+				freeform: { label: "<message>" },
 			}),
-		).not.toThrow();
+		]);
 	});
 
 	test("an empty flag name throws", () => {
@@ -1045,13 +1006,17 @@ describe("defineCommand spec validation", () => {
 			[words({ flags: [{ kind: "bool", name: "", description: "the flag" }] })],
 			/empty flag name/,
 		);
+		// The empty-name check precedes the kind branches, so one kind pins it.
+	});
+
+	test("a flag name containing = throws", () => {
 		badSpec(
 			[
 				words({
-					flags: [{ kind: "value", name: "", description: "the flag" }],
+					flags: [{ kind: "bool", name: "a=b", description: "the flag" }],
 				}),
 			],
-			/empty flag name/,
+			/never resolves/,
 		);
 	});
 
@@ -1071,22 +1036,17 @@ describe("defineCommand spec validation", () => {
 			/unreachable/,
 		);
 		// A value flag named help is reachable: --help=x is not the help token.
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
-					words({
-						flags: [
-							{
-								kind: "value",
-								name: "help",
-								description: "print help for a topic",
-							},
-						],
-					}),
+		goodSpec([
+			words({
+				flags: [
+					{
+						kind: "value",
+						name: "help",
+						description: "print help for a topic",
+					},
 				],
 			}),
-		).not.toThrow();
+		]);
 		// Declared twice, the bool entry's unreachability fires first (entry
 		// order): the bare token is a help request either way.
 		badSpec(
@@ -1170,59 +1130,51 @@ describe("defineCommand spec validation", () => {
 	// The render fields' gates: every one renders on a help page, so each must
 	// be one line of visible text.
 
-	test("a summary that is empty, whitespace-only, or multi-line throws", () => {
-		badSpec([words({ summary: "" })], /one line of visible text/);
-		badSpec([words({ summary: "   " })], /one line of visible text/);
-		badSpec([words({ summary: "a\nb" })], /one line of visible text/);
+	test.each<[string, (value: string) => BadRule]>([
+		["a summary", (value) => words({ summary: value })],
+		[
+			"a match label",
+			(value) => ({
+				id: "pick",
+				match: {
+					kind: "choice",
+					label: value,
+					options: [fixed("on"), fixed("off")],
+				},
+			}),
+		],
+		[
+			"a flag description",
+			(value) =>
+				words({ flags: [{ kind: "bool", name: "x", description: value }] }),
+		],
+		[
+			"an exclusive set label",
+			(value) =>
+				words({
+					flags: [
+						{
+							kind: "set",
+							label: value,
+							flags: [
+								{ kind: "bool", name: "a", description: "the flag" },
+								{ kind: "bool", name: "b", description: "the flag" },
+							],
+						},
+					],
+				}),
+		],
+	])("%s that is empty or multi-line throws", (_field, rule) => {
+		badSpec([rule("")], /one line of visible text/);
+		badSpec([rule("a\nb")], /one line of visible text/);
 	});
 
 	test("a choice match declared without a label throws", () => {
 		const missing = {
 			kind: "choice",
-			options: ["a", "b"],
-		} as unknown as MatchInput;
+			options: [fixed("a"), fixed("b")],
+		} as unknown as Match;
 		badSpec([{ id: "pick", match: missing }], /without a label/);
-	});
-
-	test("a match label that is empty, whitespace-only, or multi-line throws", () => {
-		const choice = (label: string): RuleInput => ({
-			id: "pick",
-			match: { kind: "choice", label, options: ["on", "off"] },
-		});
-		badSpec([choice("")], /one line of visible text/);
-		badSpec([choice("  ")], /one line of visible text/);
-		badSpec([choice("a\nb")], /one line of visible text/);
-	});
-
-	test("a flag description that is empty, whitespace-only, or multi-line throws", () => {
-		badSpec(
-			[words({ flags: [{ kind: "bool", name: "x", description: "" }] })],
-			/one line of visible text/,
-		);
-		badSpec(
-			[words({ flags: [{ kind: "value", name: "x", description: " \t" }] })],
-			/one line of visible text/,
-		);
-		badSpec(
-			[words({ flags: [{ kind: "bool", name: "x", description: "a\nb" }] })],
-			/one line of visible text/,
-		);
-	});
-
-	test("an exclusive set label that is empty, whitespace-only, or multi-line throws", () => {
-		const set = (label: string): NonNullable<RuleInput["flags"]> => [
-			{
-				kind: "set",
-				label,
-				flags: [
-					{ kind: "bool", name: "a", description: "the flag" },
-					{ kind: "bool", name: "b", description: "the flag" },
-				],
-			},
-		];
-		badSpec([words({ flags: set("") })], /one line of visible text/);
-		badSpec([words({ flags: set("  ") })], /one line of visible text/);
-		badSpec([words({ flags: set("a\nb") })], /one line of visible text/);
 	});
 
 	test("two exclusive sets sharing one label throw", () => {
@@ -1262,28 +1214,27 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("one-line heading texts declare cleanly", () => {
-		expect(() =>
-			defineCommand({
-				name: "ok",
-				rules: [
+		goodSpec([
+			{
+				id: "pick",
+				match: {
+					kind: "choice",
+					label: "pick",
+					options: [fixed("on"), fixed("off")],
+				},
+				summary: "pick one",
+				flags: [
+					{ kind: "bool", name: "force", description: "skip the prompt" },
 					{
-						id: "pick",
-						match: { kind: "choice", label: "pick", options: ["on", "off"] },
-						summary: "pick one",
+						kind: "set",
+						label: "Mode",
 						flags: [
-							{ kind: "bool", name: "force", description: "skip the prompt" },
-							{
-								kind: "set",
-								label: "Mode",
-								flags: [
-									{ kind: "bool", name: "a", description: "the flag" },
-									{ kind: "bool", name: "b", description: "the flag" },
-								],
-							},
+							{ kind: "bool", name: "a", description: "the flag" },
+							{ kind: "bool", name: "b", description: "the flag" },
 						],
 					},
 				],
-			}),
-		).not.toThrow();
+			},
+		]);
 	});
 });

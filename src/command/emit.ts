@@ -7,7 +7,7 @@
  */
 
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
-import { escape, type ScanTail } from "./parse.ts";
+import { escape, type ScanTail } from "../internal/parse.ts";
 
 /** One completion candidate before value assembly: the logical word to
  * offer, and whether it leaves its token incomplete — a word-prefix glyph

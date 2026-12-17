@@ -69,9 +69,10 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
    pi-input shape revision reopens per the Phase-1 Checkpoint rather than the
    phase stalling. The exception is that phase's fixture-mirror update in
    pi-input (§9 edit 6): a test re-spelled to the consumer's migrated grammar is
-   not a spec change. After Phase 4, the Phase 4.5 improvement pass may edit
-   `pi-input` before Phase 5; it is the last window where shape changes cost
-   nothing external (consumers are still on local file links).
+   not a spec change. Shape changes remain possible until the publish step
+   itself, since consumers are on local file links until Phase 5 swaps them for
+   exact pins; Phase 5's gate reviews the friction the migrations reported (via
+   rule 7's stop-and-report) before pinning.
 8. **Gates are exact.** Run each phase's gate list in full. A phase is not done
    until its existing tests pass with only §4's changes.
 9. **Changelog every user-visible change**, phrased under the §4 column named
@@ -103,10 +104,10 @@ migration adds to or leans on beyond those contracts; it does not restate the
 current shape, which would drift.
 
 - **Sketch reading note:** the sketches (§7, §8.1, §13) spell rules in the
-  shipped form — payload positions are the `slots` list, a
-  `match: { kind: "choice", … }` is the shipped match-form choice, and a bare
-  `string` option is a fixed option, normalized at the
-  `defineCommand`/`defineGroup` boundary.
+  shipped form — payload positions are the `slots` list and a
+  `match: { kind: "choice", … }` is the shipped match-form choice; options are
+  spelled through the exported constructors (`fixed("…")`), as the shipped types
+  require.
 - **Quote-stripping consequence:** the tokenizer strips matched surrounding
   quotes, so any payload a consumer's splitter keeps verbatim loses its quotes
   (`name "my kb"` arrives as `my kb`, not `"my kb"`). §4 prices the user-visible
@@ -149,14 +150,13 @@ survived all consumer migrations, not by a mechanical rule.
 
 ## 5. Phase map
 
-| Phase | Repo                            | Location                                     | Deliverable                                                                                                                                                                                                                |
-| ----- | ------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | tbox (reference implementation) | `/root/masking` (`pi-tbox`)                  | one spec + handlers replace the help constants and switches; `src/reserved.ts` deleted; completions wiring                                                                                                                 |
-| 2     | host                            | `/root/pi-lean-dimension` (`pi-lean-host`)   | `/api` spec; `oauth` value flags → `=` form everywhere; `bootstrap` as a sub; completions wiring                                                                                                                           |
-| 3     | portal                          | `/root/pi-lean-dimension` (`pi-lean-portal`) | `/web` spec with `cookies`/`profile` subs; `--confirm` as a flag; reserved names + profile regex; completions wiring                                                                                                       |
-| 4     | gnubrain                        | `/root/kb/gnubrain`                          | `/kb` spec; `dispatchKbCommand` takes tokens; `severity` → `level`; completions wiring                                                                                                                                     |
-| 4.5   | pi-input                        | `/root/pi-input`                             | improvement pass: collapse the validate mechanism (one Checker value — root/path/at/fail — one registration list, fixed order stated once); prune public surface the migrations didn't need (`classifyOption`, `dispatch`) |
-| 5     | publish                         | `pi-input` + all consumers                   | publish `0.1.0`; consumers swap links for the exact-pinned version                                                                                                                                                         |
+| Phase | Repo                            | Location                                     | Deliverable                                                                                                                                                        |
+| ----- | ------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1     | tbox (reference implementation) | `/root/masking` (`pi-tbox`)                  | one spec + handlers replace the help constants and switches; `src/reserved.ts` deleted; completions wiring                                                         |
+| 2     | host                            | `/root/pi-lean-dimension` (`pi-lean-host`)   | `/api` spec; `oauth` value flags → `=` form everywhere; `bootstrap` as a sub; completions wiring                                                                   |
+| 3     | portal                          | `/root/pi-lean-dimension` (`pi-lean-portal`) | `/web` spec with `cookies`/`profile` subs; `--confirm` as a flag; reserved names + profile regex; completions wiring                                               |
+| 4     | gnubrain                        | `/root/kb/gnubrain`                          | `/kb` spec; `dispatchKbCommand` takes tokens; `severity` → `level`; completions wiring                                                                             |
+| 5     | publish                         | `pi-input` + all consumers                   | final review of migration-reported friction (shape changes here only re-link local file links); publish `0.1.0`; consumers swap links for the exact-pinned version |
 
 Host and portal ship in one `pi-lean-dimension` release (lockstep, §4): the code
 lands host-first in Phase 2 and portal in Phase 3, but nothing is released until
@@ -281,7 +281,7 @@ const web = defineCommand({
 			match: {
 				kind: "choice",
 				label: "toggle",
-				options: ["on", "off", "learn"]
+				options: [fixed("on"), fixed("off"), fixed("learn")]
 			}
 		},
 		{ id: "status", match: { kind: "words", word: "status" } },
@@ -409,7 +409,7 @@ const profile = defineGroup({
 			match: {
 				kind: "choice",
 				label: "mutate",
-				options: ["create", "clear", "delete"]
+				options: [fixed("create"), fixed("clear"), fixed("delete")]
 			},
 			slots: [{ kind: "word", name: "name" }]
 		},
@@ -418,7 +418,11 @@ const profile = defineGroup({
 		{
 			// the bulk destructors as one rule: a fixed pair + the confirm flag
 			id: "bulk",
-			match: { kind: "choice", label: "bulk", options: ["clear-all", "prune"] },
+			match: {
+				kind: "choice",
+				label: "bulk",
+				options: [fixed("clear-all"), fixed("prune")]
+			},
 			flags: [
 				{
 					kind: "bool",
@@ -632,7 +636,7 @@ distinct from the `status` verb's detailed block.
 | 2 host     | `npm test` (package); root `typecheck`, `lint`, `fmt:check`; grep gate; changelog; completions test |
 | 3 portal   | `npm test` (package); root `typecheck`, `lint`, `fmt:check`; changelog; TUI smoke; completions test |
 | 4 gnubrain | `npm test`, `npm run typecheck`, `npm run lint`; changelog; completions test                        |
-| 5 publish  | every consumer's full gate set re-run after the pin swap                                            |
+| 5 publish  | friction review (§5); every consumer's full gate set re-run after the pin swap                      |
 
 ## 13. Spec sketches — tbox and gnubrain
 
@@ -671,7 +675,7 @@ choice's `bareHelp` — a choice declared as a slot), which answers only truly
 bare input — no `--` separator, no payload word; `group` is
 `{ kind: "words", word: "group", sub: … }` whose level declares `list` as a
 `words` rule beside a subject-shaped `fallback`
-(`slots: [{ kind: "word", name: "name" }, { kind: "choice", options: ["edit", "remove"], optional: true }]`)
+(`slots: [{ kind: "word", name: "name" }, { kind: "choice", options: [fixed("edit"), fixed("remove")], optional: true }]`)
 — the list-all shorthand is claimed grammar, never a captured subject, and bare
 `/tbox group` renders the generated `group` family block instead of the
 `GROUP_USAGE` info notify. The `defaults` sub declares a `bare` rule delegating

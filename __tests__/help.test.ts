@@ -149,9 +149,15 @@ describe("help renderers", () => {
 	});
 
 	test("renderers reject malformed paths", () => {
+		// The paths are type-checked (`CommandNodePaths`); resolve's throw stays
+		// as the runtime guard for dynamically built strings, exercised here.
+		// @ts-expect-error — "bogus" is not a rule path of web
 		expect(() => usageLine(web, "bogus")).toThrow();
+		// @ts-expect-error — not a path under cookies
 		expect(() => usageLine(web, "cookies/bogus")).toThrow();
+		// @ts-expect-error — continues past a leaf rule
 		expect(() => usageLine(web, "cookies/remove/extra")).toThrow();
+		// @ts-expect-error — "bogus" is not a rule path of web
 		expect(() => pointer(web, "bogus")).toThrow();
 	});
 

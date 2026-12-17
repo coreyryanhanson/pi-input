@@ -6,16 +6,15 @@
  */
 
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
-import { scan, unescape, type ScanTail } from "./parse.ts";
+import { scan, unescape, type ScanTail } from "../internal/parse.ts";
 import { splitHead } from "./line.ts";
 import { joinRoute } from "./paths.ts";
-import { reservedLiterals } from "./matching.ts";
+import { acceptsFlags, flagCandidates, flagNamesOf } from "./flags.ts";
+import { acceptsWord, reservedLiterals, verdict } from "./judge.ts";
 import {
 	choicesOf,
 	classifyOption,
-	flagsOf,
 	glyphOptionOf,
-	positionalRoom,
 	slotsOf,
 	type ChoiceOption,
 	type ChoiceSlot,
@@ -26,61 +25,32 @@ import {
 } from "./spec.ts";
 import type { CommandPaths } from "./paths.ts";
 import {
-	acceptsFlags,
-	acceptsWord,
 	bareRule,
+	claimedEarlier,
 	claimerOf,
-	claimsToken,
 	fallbackRule,
 	rootLevel,
 	selectsByPrefix,
 	settle,
-	verdict,
 	type Level,
 } from "./matching.ts";
 import { emitCandidates, type CompletionCandidate } from "./emit.ts";
 
-/** What a supplier sees for the free-form slot being completed.
- *
- * `position` is the 0-based free-payload index the partial word fills
- * (0 = subject, 1 = the second positional such as the `/api` fallback's
- * `[grant]`), because one rule can carry several free-form slots and the
- * supplier must know which is being completed. `words` lists the payload
- * words already committed at this rule, exactly as the handler will receive
- * them — the same list `route` hands over as `args`, a word-prefix rule's
- * glyph never included and its stripped subject the first entry — so a later
- * slot's candidates can depend on an earlier one (`words[position - 1]` is
- * always the value committed at the previous free slot). `flags` lists the
- * raw flag tokens seen so far, verbatim as typed and in order (`--verbose`,
- * `--grant=x`) — not resolved against a leaf, because at a contested position
- * the leaf that would give them semantics is not yet known.
- *
- * `name`, when present, is the declared word slot's name (`"toolset"`,
- * `"guide"`, …) — the identity a supplier keys a later slot's candidates on.
- * Only word slots carry names, and the contested fallback call carries
- * none: there the position is still contested between the selectors and
- * the fallback, so no slot identity is settled yet.
- *
- * At a contested position — a level's first word, where branch selectors and
- * a fallback's supplier stand side by side — the fallback's supplier is
- * consulted with `position: 0` and empty `words`; once words are committed
- * the fallback owns the position and `position` is the count of payload words
- * already committed. A word-prefix rule's supplier is first consulted once
- * its glyph is completely typed — never mid-glyph, where the stripped partial
- * does not exist — so it sees an empty `partial` at the bare glyph and
- * `position: 0`. */
+/** What a supplier sees for the free-form slot being completed — the fields'
+ * semantics at each kind of call are the root README's Suppliers section.
+ * `name` and `option` are omitted, never `undefined`: a call that answers no
+ * word slot or no choice option leaves the field out, and the contested
+ * fallback call carries neither — no slot identity is settled while the
+ * position is still contested. */
 export type CompletionSlot = {
 	position: number;
 	words: readonly string[];
 	flags: readonly string[];
 	/** The declared word slot's name, when the filled position reads one. */
 	name?: string;
-	/** The choice option this call answers, when the filled position is a
-	 * choice slot and the option takes supplied values — a free or glyph
-	 * option, named by the option's `name`. A fixed word is the spec's own
-	 * vocabulary and never reaches a supplier; every call that answers no
-	 * choice option — a plain word slot's, a contested fallback's, a
-	 * word-prefix subject's — omits the field, never passes `undefined`. */
+	/** The choice option this call answers — a free or glyph option's `name` —
+	 * when the filled position is a choice slot with supplied values; a fixed
+	 * word is the spec's own vocabulary and never reaches a supplier. */
 	option?: string;
 };
 
@@ -93,22 +63,10 @@ export type CompletionSupplier = (
 
 /** Candidate lists for free-form slots, keyed by leaf-rule path — the same
  * identity the `Handlers` record uses, so a typo'd key in an inline literal
- * is a compile error (excess-property check), never a silently dead supplier.
- * The check is TypeScript's literal-only mechanism: a map assembled as a
- * wider-typed variable compiles while its unknown keys silently never fire,
- * so wire inline literals. A path absent from the map completes nothing at
- * its free-form positions.
- *
- * The supplier receives the `partial` the user is typing: the token text with
- * any opening quote stripped and in-quote escapes unescaped (`"coo` → `coo`),
- * and under a word-prefix rule the glyph stripped too (`+pai` → `pai`) — for
- * that rule's supplier alone, since the glyph is only its token's selector.
- * Value assembly re-escapes with the same rule and re-adds the glyph.
- *
- * Filtering is the supplier's job; the helper only wraps candidates (quote,
- * glyph, trailing space) and drops a `--`-prefixed word and a reserved word
- * outside the exempt slots (`acceptsWord`) — the contract that README's
- * Command argument completions section states in full. */
+ * is a compile error (excess-property check); wire inline literals. The
+ * supplier contract — what `partial` carries, the wrapping and drops, the
+ * lifecycle — is the root README's Suppliers section; a path absent from the
+ * map completes nothing at its free-form positions. */
 export type CompletionSuppliers<C extends Command> = Partial<
 	Record<CommandPaths<C>, CompletionSupplier>
 >;
@@ -119,24 +77,35 @@ export type CompletionSuppliers<C extends Command> = Partial<
  * lookup is inherently string-keyed. */
 type SupplierMap = CompletionSuppliers<Command>;
 
+/** The walker's registration-time context, fixed when the command is wired:
+ * the supplier map and the reserved vocabulary. */
+type Walk = {
+	suppliers: SupplierMap | undefined;
+	reserved: ReadonlySet<string>;
+};
+
+/** The walker's per-keystroke position: the carried flag tokens and the
+ * partial text under the cursor, both fixed for one `argumentCompletions`
+ * call. A helper answering a derived region takes the stripped text as its
+ * own `partial` argument instead of a rebuilt record. */
+type Keystroke = {
+	flagTokens: readonly string[];
+	partial: string;
+};
+
 /**
  * The argument-completion callback for pi's `/command` machinery, derived
- * from the spec — no per-command completion code. pi calls the callback per
- * keystroke with the raw argument text before the cursor (everything after
- * the command name and its separating space), untokenized, and splices the
- * returned item's `value` over that whole prefix; every value is therefore
- * the completed line so far with a trailing space, never a bare next token.
- *
- * The prefix is walked with the same positional logic `route` applies, so
- * the popup never offers a line the router can never accept; free-form
- * payload positions are answered by the optional supplier map
- * (`CompletionSuppliers`), and a dead prefix offers nothing but `--help`.
+ * from the spec — no per-command completion code. The splice-over-the-prefix
+ * contract is the root README's Command argument completions section; the
+ * walk applies `route`'s positional logic, so the popup never offers a line
+ * the router can never accept, and a dead prefix offers nothing but
+ * `--help`.
  */
 export function argumentCompletions<C extends Command>(
 	command: C,
 	suppliers?: CompletionSuppliers<C>,
 ): (prefix: string) => Promise<AutocompleteItem[] | null> {
-	const reserved = reservedLiterals(command);
+	const walk: Walk = { suppliers, reserved: reservedLiterals(command) };
 	return async (prefix: string) => {
 		const { committed, tail } = scan(prefix);
 		// Past a committed separator the region is silent — nothing, including
@@ -144,21 +113,15 @@ export function argumentCompletions<C extends Command>(
 		// the committed tokens here: the token under the cursor is excluded, so
 		// an uncommitted `--` there is still a flag token being typed and the
 		// popup keeps offering flags.
-		const { words, flagTokens, help, sepAt } = splitHead(committed, tail);
-		if (sepAt !== -1) return null;
+		const { words, flagTokens, help, sep } = splitHead(committed, tail);
+		if (sep !== undefined) return null;
 		// A committed `--help` token ends every route: the router never runs a
 		// rule past one, so no continuation reaches `run`. The check reads the
 		// head's tokens only — a `--help` inside a committed tail is tail data
 		// and never reaches this classification.
 		if (help) return null;
-		const candidates = await walkLevel(
-			rootLevel(command),
-			words,
-			flagTokens,
-			partialText(prefix, tail),
-			suppliers,
-			reserved,
-		);
+		const pos: Keystroke = { flagTokens, partial: partialText(prefix, tail) };
+		const candidates = await walkLevel(rootLevel(command), words, pos, walk);
 		return emitCandidates(prefix, tail, candidates);
 	};
 }
@@ -172,13 +135,11 @@ export function argumentCompletions<C extends Command>(
 async function walkLevel(
 	level: Level,
 	words: string[],
-	flagTokens: string[],
-	partial: string,
-	suppliers: SupplierMap | undefined,
-	reserved: ReadonlySet<string>,
+	pos: Keystroke,
+	walk: Walk,
 ): Promise<CompletionCandidate[]> {
 	if (words[0] === undefined) {
-		return contestedCandidates(level, flagTokens, partial, suppliers, reserved);
+		return contestedCandidates(level, pos, walk);
 	}
 	// Help is already retired: a committed `--help` token ended the walk
 	// before any level was entered, so `claim`'s help deferral never fires.
@@ -187,53 +148,34 @@ async function walkLevel(
 		// No selector matches the committed words and no fallback takes them:
 		// the level's epilogue answers unknown-input, and no continuation
 		// repairs it.
-		return helpOnly(partial);
+		return helpOnly(pos.partial);
 	}
 	if (settled.kind === "sub") {
-		return walkLevel(
-			settled.level,
-			settled.payload,
-			flagTokens,
-			partial,
-			suppliers,
-			reserved,
-		);
+		return walkLevel(settled.level, settled.payload, pos, walk);
 	}
 	return leafCandidates(
 		settled.level,
 		settled.rule,
 		settled.payload,
-		flagTokens,
-		partial,
-		suppliers,
-		reserved,
+		pos,
+		walk,
 	);
 }
 
 /** Candidates at a contested position — the level's first word, committed
  * empty here: every selector word in declaration order, a word-prefix glyph
- * while it is still being typed, the level's fallback supplier's candidates,
- * the bare rule's declared flags, and `--help` last.
- *
- * Committed flags resolve where the committed words would run, so each
- * candidate is gated by the rule that would claim it: a selector word by its
- * own rule — the leaf itself, or, for a `sub`, the nested level's bare rule,
- * whose verdict is what the router answers when the line stops there — the
- * glyph and its subject slot by the glyph-selected rule, the fallback's
- * candidates by the fallback, the bare rule's flag candidates by the bare
- * rule. A candidate whose claimer rejects the committed flags is not
- * offered: committing it would hand the router a dead line, and no
- * continuation removes a committed token. Flags committed ahead of a
- * selector can still revive one level deeper (a fallback there may accept
- * them), but the intermediate line is dead and stays unoffered; with every
- * source gated off, `--help` alone remains. */
+ * while it is still being typed, the match choice's offers, the fallback
+ * supplier's values, the bare rule's declared flags, and `--help` last. Each
+ * candidate is gated by the rule that would claim it — committing it must
+ * keep the line routable, since no continuation removes a committed token;
+ * with every source gated off, `--help` alone remains. */
 async function contestedCandidates(
 	level: Level,
-	flagTokens: string[],
-	partial: string,
-	suppliers: SupplierMap | undefined,
-	reserved: ReadonlySet<string>,
+	pos: Keystroke,
+	walk: Walk,
 ): Promise<CompletionCandidate[]> {
+	const { flagTokens, partial } = pos;
+	const { suppliers, reserved } = walk;
 	// A word-prefix rule whose glyph the partial token has reached is
 	// selected — `claim`'s own glyph test — so the position is that rule's
 	// subject slot: the supplier sees the glyph-stripped partial (empty at
@@ -275,16 +217,8 @@ async function contestedCandidates(
 	}
 	const candidates: CompletionCandidate[] = [];
 	// A value offered for a later rule's option — or for the level's fallback
-	// supplier — must avoid every earlier rule's first-token claim —
-	// first-claim routing would hand the token to the earlier rule, and the
-	// popup offers exactly what the router accepts.
-	const claimedEarlier = (mine: Rule, word: string): boolean => {
-		for (const rule of level.command.rules) {
-			if (rule === mine) return false;
-			if (claimsToken(rule, word)) return true;
-		}
-		return false;
-	};
+	// supplier — must avoid every earlier rule's first-token claim, or the
+	// popup offers exactly what first-claim routing refuses to accept.
 	for (const rule of level.command.rules) {
 		if (rule.match.kind === "words") {
 			if (
@@ -316,12 +250,10 @@ async function contestedCandidates(
 						rule,
 						matchChoice,
 						[],
-						flagTokens,
-						partial,
-						suppliers,
-						reserved,
+						pos,
+						walk,
 						joinRoute(level.path, rule.id),
-						(word) => !claimedEarlier(rule, word),
+						(word) => !claimedEarlier(level, rule, word),
 					)),
 				);
 			}
@@ -339,20 +271,20 @@ async function contestedCandidates(
 				{ position: 0, words: [], flags: flagTokens },
 				(word) =>
 					acceptsWord(fallback, 0, word, reserved) &&
-					!claimedEarlier(fallback, word),
+					!claimedEarlier(level, fallback, word),
 			)),
 		);
 	}
 	const bare = bareRule(level.command);
-	if (bare !== undefined && acceptsFlags(bare, flagTokens)) {
-		for (const candidate of ruleFlagCandidates(
-			bare.flags,
-			committedFlagNames(flagTokens),
-		)) {
-			if (candidate.word.startsWith(partial)) candidates.push(candidate);
-		}
-	}
-	candidates.push(...helpOnly(partial));
+	// Flags need the bare rule's acceptance; `--help` is offered regardless.
+	appendFlagsAndHelp(
+		candidates,
+		bare !== undefined && acceptsFlags(bare, flagTokens)
+			? bare.flags
+			: undefined,
+		flagTokens,
+		partial,
+	);
 	return candidates;
 }
 
@@ -366,16 +298,16 @@ async function leafCandidates(
 	level: Level,
 	rule: Rule,
 	payload: string[],
-	flagTokens: string[],
-	partial: string,
-	suppliers: SupplierMap | undefined,
-	reserved: ReadonlySet<string>,
+	pos: Keystroke,
+	walk: Walk,
 ): Promise<CompletionCandidate[]> {
+	const { flagTokens, partial } = pos;
+	const { suppliers, reserved } = walk;
 	const verdicted = verdict(rule, payload, flagTokens, reserved);
 	if (verdicted.kind === "dead") return helpOnly(partial);
 
 	const candidates: CompletionCandidate[] = [];
-	const room = positionalRoom(rule);
+	const room = slotsOf(rule).length;
 	const position = payload.length;
 	const choice = choicesOf(rule).find((entry) => entry.index === position);
 	if (position < room) {
@@ -385,10 +317,8 @@ async function leafCandidates(
 					rule,
 					choice,
 					verdicted.args,
-					flagTokens,
-					partial,
-					suppliers,
-					reserved,
+					pos,
+					walk,
 					joinRoute(level.path, rule.id),
 				)),
 			);
@@ -411,49 +341,29 @@ async function leafCandidates(
 			);
 		}
 	}
-	for (const candidate of ruleFlagCandidates(
-		rule.flags,
-		committedFlagNames(flagTokens),
-	)) {
-		if (candidate.word.startsWith(partial)) candidates.push(candidate);
-	}
-	candidates.push(...helpOnly(partial));
+	appendFlagsAndHelp(candidates, rule.flags, flagTokens, partial);
 	return candidates;
 }
 
 /** The offers at a choice position: every option's values the offer test
- * accepts, in declared order — the fixed words from the spec (never from the
- * supplier), a glyph option's bare glyph as a candidate that does not end the
- * token, and the free and glyph options' supplied values from the rule's
- * supplier, consulted by the partial token's state: empty, once per free and
- * glyph option in declared order; beginning with one of the choice's glyphs,
- * that glyph option alone, answered the partial stripped of its glyph; any
- * other partial word, the free option alone — a glyph option's values carry
- * the glyph in front, so no other partial can match them. Each call names
- * the option it answers in `option`, sees the words committed before the
- * choice as the handler will receive them; an option the supplier answers
- * with nothing offers nothing. The library re-adds a glyph option's glyph in front
- * of the values it supplies before the offer test judges them, so the test
- * sees the value as typed; a free-option value another option would claim —
- * one equal to a fixed word or beginning with a choice glyph fills that
- * option, not the free one — is not offered, so the popup offers exactly
- * what the router accepts. `guard`, when passed, additionally drops a
- * free-option value — the completion walker's contested-position filter,
- * which refuses a supplied value an earlier sibling's match would claim
- * first; glyph-option values need no guard, since every overlap between a
- * match-choice glyph and a sibling's first-token claim is refused at
- * declaration. */
+ * accepts, in declared order — the call protocol and the partial-token cases
+ * are the reference's Completion mechanics section. A free-option value
+ * another option would claim — one equal to a fixed word or beginning with a
+ * choice glyph — is not offered, so the popup offers exactly what the router
+ * accepts; `guard`, when passed, additionally drops a free-option value (the
+ * contested-position filter), and glyph-option values need no guard, since
+ * every glyph/sibling overlap is refused at declaration. */
 async function choiceCandidates(
 	rule: Rule,
 	choice: { index: number; slot: ChoiceSlot },
 	args: readonly string[],
-	flagTokens: readonly string[],
-	partial: string,
-	suppliers: SupplierMap | undefined,
-	reserved: ReadonlySet<string>,
+	pos: Keystroke,
+	walk: Walk,
 	path: string,
 	guard?: (word: string) => boolean,
 ): Promise<CompletionCandidate[]> {
+	const { flagTokens, partial } = pos;
+	const { suppliers, reserved } = walk;
 	const candidates: CompletionCandidate[] = [];
 	const { options } = choice.slot;
 	// The choice's already-filled values — the supplier slot's prefix and the
@@ -555,53 +465,23 @@ function helpOnly(partial: string): CompletionCandidate[] {
 	return "--help".startsWith(partial) ? [{ word: "--help" }] : [];
 }
 
-/** The rule's declared flags as candidates, entries in declared order: bools
- * as `--name`, value flags as `--name=` — pi's grammar has no space-separated
- * flag values, so the `=` is mandatory and the candidate ends at it,
- * mid-token. A flag that another committed member of its exclusive set would
- * make refused is not offered; the rule's other candidates are unaffected —
- * the same flag again is no conflict, so a committed member stays offered. */
-function ruleFlagCandidates(
+/** The walkers' shared tail: the rule's own flag candidates that extend the
+ * partial, then `--help`. */
+function appendFlagsAndHelp(
+	candidates: CompletionCandidate[],
 	flags: readonly FlagEntry[] | undefined,
-	committed: ReadonlySet<string>,
-): CompletionCandidate[] {
-	if (flags === undefined) return [];
-	const candidates: CompletionCandidate[] = [];
-	for (const entry of flags) {
-		const members = flagsOf(entry);
-		for (const flag of members) {
-			if (
-				entry.kind === "set" &&
-				members.some(
-					(other) => other.name !== flag.name && committed.has(other.name),
-				)
-			) {
-				continue;
-			}
-			candidates.push(
-				flag.kind === "bool"
-					? { word: `--${flag.name}` }
-					: { word: `--${flag.name}=`, openEnded: true },
-			);
-		}
+	flagTokens: readonly string[],
+	partial: string,
+): void {
+	for (const candidate of flagCandidates(flags, flagNamesOf(flagTokens))) {
+		if (candidate.word.startsWith(partial)) candidates.push(candidate);
 	}
-	return candidates;
-}
-
-/** The flag names committed so far, from the raw tokens (`--a=b` names `a`):
- * the committed names the popup suppression reads. */
-function committedFlagNames(flagTokens: readonly string[]): Set<string> {
-	const names = new Set<string>();
-	for (const token of flagTokens) {
-		const eq = token.indexOf("=");
-		names.add(eq === -1 ? token.slice(2) : token.slice(2, eq));
-	}
-	return names;
+	candidates.push(...helpOnly(partial));
 }
 
 /** Consults one supplier by leaf-rule path — the supplier contract (throw,
- * empty, filtering) is README's Command argument completions section —
- * re-adding the word-prefix glyph in front first (the rule's subject token),
+ * empty, filtering) is the root README's Command argument completions
+ * section — re-adding the word-prefix glyph in front first (the rule's subject token),
  * so a subject value like
  * `--quartz` survives as the addressable `+--quartz`. `keep` is the caller's
  * offer test for the slot being completed (`acceptsWord`), keyed on the

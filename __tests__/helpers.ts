@@ -1,6 +1,6 @@
 /**
  * Shared test helpers: completion matrix rows, route narrowing, and the
- * liveness sweep.
+ * offer sweep.
  */
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import {
@@ -11,9 +11,10 @@ import {
 	type Group,
 	type Route,
 } from "../src/command/index.ts";
-import { scan } from "../src/command/parse.ts";
+import { flagNameOf } from "../src/command/flags.ts";
+import { scan } from "../src/internal/parse.ts";
 import { joinParts } from "../src/command/derive.ts";
-import { choicesOf, flagsOf, requiredPrefix } from "../src/command/spec.ts";
+import { choicesOf, flagsOf } from "../src/command/spec.ts";
 import { expect } from "vitest";
 
 /** The completed lines one callback call yields; null flattens to []. */
@@ -49,73 +50,25 @@ export async function expectRow(
  * assertion. The kind assertion is the failure; the cast carries only the
  * narrowing TS cannot express on a generic union — the guard has already
  * thrown on every other arm. */
-export function asRun<R extends Route<string>>(
-	r: R,
-): Extract<R, { kind: "run" }> {
+export function asRun<R extends Route>(r: R): Extract<R, { kind: "run" }> {
 	if (r.kind !== "run") throw new Error(JSON.stringify(r));
 	return r as Extract<R, { kind: "run" }>;
 }
 
-export function asHelp<R extends Route<string>>(
-	r: R,
-): Extract<R, { kind: "help" }> {
+export function asHelp<R extends Route>(r: R): Extract<R, { kind: "help" }> {
 	if (r.kind !== "help") throw new Error(JSON.stringify(r));
 	return r as Extract<R, { kind: "help" }>;
 }
 
-export function asError<R extends Route<string>>(
-	r: R,
-): Extract<R, { kind: "error" }> {
+export function asError<R extends Route>(r: R): Extract<R, { kind: "error" }> {
 	if (r.kind !== "error") throw new Error(JSON.stringify(r));
 	return r as Extract<R, { kind: "error" }>;
 }
 
-/** Route's verdict on a completed line, for the liveness sweep: null when the
- * line is live — it runs, answers help (the router's own vocabulary, accepted
- * before every check), or answers `missing`/`arity` while filler words can
- * still change the answer — and the dead outcome's reason otherwise. The
- * probe depth is the spec's longest required prefix among its leaf rules:
- * past that many filler words every rule's minimum is exhausted, so an
- * `arity` that persists through the probes is over-supply (adding a word
- * never changes which rule runs, since selection is prefix-based), while
- * anything else the probes produce — a run, a repairable refusal — is live. */
-function requiredProbeDepth(command: Command): number {
-	let depth = 0;
-	const walk = (group: Group): void => {
-		for (const rule of group.rules) {
-			if (rule.sub === undefined) {
-				depth = Math.max(depth, requiredPrefix(rule));
-			} else {
-				walk(rule.sub);
-			}
-		}
-	};
-	walk(command);
-	return depth;
-}
-
-function livenessVerdict(command: Command, line: string): string | null {
-	const outcome = route(command, line);
-	if (outcome.kind === "run" || outcome.kind === "help") return null;
-	if (outcome.reason !== "arity" && outcome.reason !== "missing") {
-		return outcome.reason;
-	}
-	for (let i = 1; i <= requiredProbeDepth(command); i++) {
-		const more = route(command, line + " x".repeat(i));
-		if (!(
-			more.kind === "error" &&
-			(more.reason === "arity" || more.reason === "missing")
-		)) {
-			return null;
-		}
-	}
-	return "over-arity";
-}
-
 /** The word-prefix glyphs and a match choice's glyphs, every typed prefix of
- * each: states a whole-word walk from the empty prefix cannot reach, because
- * a glyph candidate never ends in a space — yet a real user types into
- * them. */
+ *  each: states a whole-word walk from the empty prefix cannot reach, because
+ *  a glyph candidate never ends in a space — yet a real user types into
+ *  them. */
 function glyphSeeds(group: Group): string[] {
 	const seeds = new Set<string>();
 	const walk = (level: Group): void => {
@@ -140,11 +93,11 @@ function glyphSeeds(group: Group): string[] {
 }
 
 /** The committed-flag states a whole-word walk from the empty prefix cannot
- * reach: a rule's flags are offered as candidates only where that rule is
- * already claimed — its own leaf position, or its level's bare rule — so a
- * non-bare rule's flag committed ahead of its selector exists only as a
- * seed. Each seed commits one flag token (trailing space) at the rule's
- * level: the contested state whose verdict is the claimer's resolution. */
+ *  reach: a rule's flags are offered as candidates only where that rule is
+ *  already claimed — its own leaf position, or its level's bare rule — so a
+ *  non-bare rule's flag committed ahead of its selector exists only as a
+ *  seed. Each seed commits one flag token (trailing space) at the rule's
+ *  level: the contested state whose verdict is the claimer's resolution. */
 function flagSeeds(command: Command): string[] {
 	const seeds = new Set<string>();
 	const walk = (group: Group, address: string): void => {
@@ -171,61 +124,76 @@ function flagSeeds(command: Command): string[] {
 	return [...seeds];
 }
 
-/** The liveness sweep: from the empty prefix, every glyph state, and every
- * committed-flag state, walk the whole-word candidates the walker offers,
- * asserting for each that route over the completed line is live — run, help,
- * or under-arity arity — never a dead-prefix outcome, so no popup can offer
- * a line the router can never accept. Candidates ending mid-token (the glyph, `--name=`) commit nothing
- * and stay out of the walk. Mid-word states beyond the glyphs add no lines:
- * spec vocabulary filters monotonically by `startsWith`, and the suppliers
- * handed in filter the same way. Returns the visited lines so the caller can
- * assert the sweep reached deep enough to be meaningful. */
-export async function sweepLiveness<C extends Command>(
+/** The error reasons a continuation may route to: the popup offers a line
+ *  the user is still typing, so the repairable `missing` refusal is an
+ *  offered state, and an open-ended candidate legitimately routes to its
+ *  token's own incompleteness — the bare glyph's `incomplete-glyph` and the
+ *  value flag's typed-but-empty `empty-value` (a bare value-flag token would
+ *  refuse as `missing-value`, and no candidate offers one). Every other
+ *  error reason is the popup advertising a line the router refuses. */
+function tolerated(r: Route, openEnded: boolean): boolean {
+	if (r.kind === "run" || r.kind === "help") return true;
+	return (
+		r.reason === "missing" ||
+		(openEnded &&
+			(r.reason === "incomplete-glyph" || r.reason === "empty-value"))
+	);
+}
+
+/** The offer sweep: from the bare prefix plus the hand-typed seed states (the
+ *  typed glyph prefixes and the committed flags ahead of their selectors),
+ *  complete every popup state and assert for each offered value that route
+ *  over the assembled line is actionable — a run, a help page, or one of the
+ *  tolerated continuation refusals — so no popup can offer a line the router
+ *  can never accept. Offered values are enqueued as the next prefix, so the
+ *  walk reaches the open-ended states (the bare glyph, `--name=`) too.
+ *  Returns the number of asserted values so a caller can guard against a
+ *  vacuous sweep. */
+export async function sweepOffers<C extends Command>(
 	command: C,
 	suppliers?: CompletionSuppliers<C>,
-): Promise<ReadonlySet<string>> {
+	stateCap = 4000,
+): Promise<number> {
 	const complete = argumentCompletions(command, suppliers);
-	const failures: string[] = [];
-	const visited = new Set<string>([
+	const seen = new Set<string>([
 		"",
 		...glyphSeeds(command),
 		...flagSeeds(command),
 	]);
-	const queue = [...visited];
-	while (queue.length > 0) {
+	const queue = [...seen];
+	let checked = 0;
+	while (queue.length > 0 && checked < stateCap) {
 		const prefix = queue.shift() as string;
 		const items = await complete(prefix);
-		if (items === null) continue;
-		for (const item of items) {
-			if (!item.value.endsWith(" ")) continue;
-			const line = item.value.slice(0, -1);
-			const dead = livenessVerdict(command, line);
-			if (dead !== null) {
-				failures.push(
-					`${JSON.stringify(prefix)} offers ${JSON.stringify(item.value)}: route answers ${dead}`,
-				);
-				continue;
-			}
-			if (!visited.has(line)) {
-				// Flags re-offer forever — resolution has no duplicate check —
-				// so a line repeating a flag token is where the walk stops
-				// exploring: the multiplicity is matrix-pinned, and the verdict
-				// above already covered this line. Everything else terminates:
-				// word positions are arity-bounded, and a committed --help ends
-				// every route.
-				const flagTokens = scan(line)
-					.tokens.map((t) => t.text)
-					.filter((t) => t.startsWith("--"));
-				if (new Set(flagTokens).size === flagTokens.length) {
-					visited.add(line);
-					// The next prefix is the completed value — trailing space
-					// included, as pi leaves it in the editor; the stripped line
-					// is only the route oracle's input.
-					queue.push(item.value);
-				}
+		// A candidate whose label is a flag already committed in the prefix
+		// resolves to the same map, so it asserts but does not enqueue — the
+		// walk would otherwise fill with flag-repetition chains instead of
+		// grammar states.
+		const committedFlags = new Set(
+			scan(prefix)
+				.committed.map((token) => token.text)
+				.filter((token) => token.startsWith("--"))
+				.map(flagNameOf),
+		);
+		for (const item of items ?? []) {
+			const openEnded = !item.value.endsWith(" ");
+			const r = route(command, item.value);
+			expect(
+				tolerated(r, openEnded),
+				`the popup offers ${JSON.stringify(item.value)} (from prefix ${JSON.stringify(prefix)}) but route answers ${JSON.stringify(r)}`,
+			).toBe(true);
+			checked += 1;
+			if (
+				!seen.has(item.value) &&
+				!(
+					item.label.startsWith("--") &&
+					committedFlags.has(flagNameOf(item.label))
+				)
+			) {
+				seen.add(item.value);
+				queue.push(item.value);
 			}
 		}
 	}
-	expect(failures, failures.join("\n")).toEqual([]);
-	return visited;
+	return checked;
 }

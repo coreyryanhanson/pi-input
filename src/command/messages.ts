@@ -1,13 +1,15 @@
 /**
- * The router's default rejection sentences: one builder per sentence shape,
- * each a deterministic default a caller may replace per `reason`. The
+ * The route's default rejection sentences: one builder per sentence shape,
+ * each a deterministic default `renderRoute` composes from the route's
+ * structure; a caller replaces the wording by rendering from that structure
+ * itself. The
  * unknown-flag sentence, its cap and its enumeration live together, so the
  * wording and the data it names cannot drift. No runtime imports — the
  * vocabulary layer derives no semantics of its own; `Site` and the
  * enumeration data arrive from the layers below.
  */
 
-import type { Site } from "./derive.ts";
+import type { Site } from "./route.ts";
 
 /** `See: /web cookies --help.` — the pointer suffix the standard error
  * shape appends, and the standalone `pointer` renderer's core. */
@@ -34,11 +36,8 @@ export function expectedFormMessage(site: Site): string {
 }
 
 /** The selector-slot refusal: the form, then the offending word. */
-export function enumSlotMessage(site: Site, slot: string | undefined): string {
-	return withPointer(
-		`Expected /${site.form}; got "${slot ?? ""}".`,
-		site.address,
-	);
+export function enumSlotMessage(site: Site, slot: string): string {
+	return withPointer(`Expected /${site.form}; got "${slot}".`, site.address);
 }
 
 /** The arity refusal for a completed line that carries too much. */
@@ -77,12 +76,11 @@ export function exclusiveFlagMessage(
 const KNOWN_ON_CAP = 3;
 
 /** The unknown-flag sentence. `knownOn` lists the sibling addresses whose
- * line re-routes with the token typed back (matching.ts's `knownOnFor`, probed
- * as the token itself), and each
- * listed address routes back when typed with the token, so the enumerated
- * sentence carries no pointer of its own. An empty list: the generic
- * sentence with the rejecting site's pointer. Past the cap: the sentence
- * points at the rejecting level, `levelAddr`. */
+ * line re-routes with the token typed back (flags.ts's `knownOnFor`, probed
+ * as the token itself), and each listed address routes back when typed with
+ * the token, so the enumerated sentence carries no pointer of its own. An
+ * empty list: the generic sentence with the rejecting site's pointer. Past
+ * the cap: the sentence points at the rejecting level, `levelAddr`. */
 export function unknownFlagMessage(
 	site: Site,
 	token: string,

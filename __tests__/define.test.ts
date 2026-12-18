@@ -21,6 +21,7 @@ describe("defineCommand: the boundary returns the spec as declared", () => {
 				{
 					id: "leaf",
 					match: { kind: "words", word: "leaf" },
+					summary: "a leaf",
 					slots: [
 						{
 							kind: "choice",
@@ -39,6 +40,7 @@ describe("defineCommand: the boundary returns the spec as declared", () => {
 				{
 					id: "outer",
 					match: { kind: "words", word: "outer" },
+					summary: "an outer family",
 					sub: inner,
 				},
 			],
@@ -53,6 +55,7 @@ describe("defineCommand: the boundary returns the spec as declared", () => {
 				{
 					id: "go",
 					match: { kind: "words", word: "go" },
+					summary: "go",
 					slots: [
 						{
 							kind: "choice",
@@ -78,6 +81,7 @@ describe("defineCommand: the declared spec is frozen", () => {
 				{
 					id: "go",
 					match: { kind: "words", word: "go" },
+					summary: "go",
 					slots: [
 						{
 							kind: "choice",
@@ -91,8 +95,15 @@ describe("defineCommand: the declared spec is frozen", () => {
 				{
 					id: "family",
 					match: { kind: "words", word: "family" },
+					summary: "a family",
 					sub: defineGroup({
-						rules: [{ id: "leaf", match: { kind: "bare" } }],
+						rules: [
+							{
+								id: "leaf",
+								match: { kind: "bare" },
+								summary: "a leaf",
+							},
+						],
 					}),
 				},
 			],
@@ -124,7 +135,13 @@ describe("defineCommand: the declared spec is frozen", () => {
 	test("an in-place edit of the declared spec throws", () => {
 		const spec: Command = defineCommand({
 			name: "frozen",
-			rules: [{ id: "go", match: { kind: "words", word: "go" } }],
+			rules: [
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					summary: "go",
+				},
+			],
 		});
 		expect(() => {
 			spec.name = "renamed";

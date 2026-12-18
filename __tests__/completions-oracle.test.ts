@@ -19,32 +19,7 @@ import {
 	type CompletionSuppliers,
 } from "../src/command/index.ts";
 import { sweepOffers } from "./helpers.ts";
-import {
-	actuatish,
-	bareless,
-	choicy,
-	freeish,
-	glyphish,
-	kbish,
-	soloCmd,
-	tboxish,
-	valish,
-	web,
-} from "./specs.ts";
-
-/** Every fixture spec the sweep walks. */
-const SPECS: Command[] = [
-	web,
-	tboxish,
-	kbish,
-	bareless,
-	valish,
-	glyphish,
-	freeish,
-	soloCmd,
-	choicy,
-	actuatish,
-];
+import { allSpecs } from "./specs.ts";
 
 /** A supplier vocabulary spanning four candidate shapes a spec's own need
  *  not supply: a plain word, a spec word (reserved where the slot is not
@@ -60,12 +35,10 @@ const universal = new Proxy(
 ) as CompletionSuppliers<Command>;
 
 describe("every offered value routes to an actionable state", () => {
-	// The total is a runaway guard, not a coverage target.
 	test("with a universal supplier filling every free-form slot", async () => {
-		let total = 0;
-		for (const spec of SPECS) {
-			total += await sweepOffers(spec, universal);
+		for (const spec of allSpecs) {
+			const checked = await sweepOffers(spec, universal);
+			expect(checked, spec.name).toBeGreaterThan(0);
 		}
-		expect(total).toBeGreaterThan(1100);
 	}, 30_000);
 });

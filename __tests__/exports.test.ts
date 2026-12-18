@@ -15,7 +15,13 @@ describe("package self-reference", () => {
 	it("resolves pi-input/command through the exports map", () => {
 		const cmd = defineCommand({
 			name: "t",
-			rules: [{ id: "go", match: { kind: "words", word: "go" } }],
+			rules: [
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					summary: "go",
+				},
+			],
 		});
 		expect(route(cmd, "go").kind).toBe("run");
 		expect(helpText(cmd)).toContain("/t");

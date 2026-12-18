@@ -42,6 +42,7 @@ export type {
 	Handlers,
 	NoticeRoute,
 	Route,
+	Site,
 } from "./route.ts";
 export { route } from "./router.ts";
 export { dispatch } from "./dispatch.ts";

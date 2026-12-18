@@ -43,10 +43,11 @@ export type Rejection =
 
 /** The per-reason data an error route carries: the judge's dead-refusal
  * payloads (`Rejection`), the `unknown-flag` arm enriched with the sibling
- * list and level address the default sentence names, plus the router-only
- * reasons — `missing`, `unknown-input`, `unclaimed-tail`. A caller rendering
- * its own wording reads these instead of re-deriving them from the spec;
- * `renderRoute` is the default rendering. */
+ * list and level address the default sentence names, plus the route-level
+ * reasons — `missing` (promoted from the judge's pending state),
+ * `unknown-input`, `unclaimed-tail`. A caller rendering its own wording reads
+ * these instead of re-deriving them from the spec; `renderRoute` is the
+ * default rendering. */
 export type ErrorDetail =
 	| Exclude<Rejection, { reason: "unknown-flag" }>
 	| (Extract<Rejection, { reason: "unknown-flag" }> & {

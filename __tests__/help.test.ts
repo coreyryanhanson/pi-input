@@ -10,11 +10,24 @@ import {
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
 import { asError } from "./helpers.ts";
-import { web, fallbackish, duotail, notish } from "./specs.ts";
+import {
+	actuatish,
+	web,
+	fallbackish,
+	duotail,
+	notish,
+	notebare,
+} from "./specs.ts";
 
 const bareish = defineCommand({
 	name: "bareish",
-	rules: [{ id: "home", match: { kind: "bare" } }],
+	rules: [
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "print bareish state",
+		},
+	],
 });
 
 describe("help renderers", () => {
@@ -25,6 +38,7 @@ describe("help renderers", () => {
 				{
 					id: "go",
 					match: { kind: "words", word: "go" },
+					summary: "run the command",
 					flags: [
 						{
 							kind: "bool",
@@ -58,7 +72,7 @@ describe("help renderers", () => {
 		});
 		expect(helpText(flagged, "go")).toBe(
 			[
-				"go",
+				"run the command",
 				"  /flagged go",
 				"  Flags:",
 				"    --force — skip the confirmation prompt",
@@ -66,6 +80,30 @@ describe("help renderers", () => {
 				"  Engine (mutually exclusive):",
 				"    --chromium — install Chromium",
 				"    --firefox — install Firefox",
+				"",
+				DEFAULT_FOOTER,
+			].join("\n"),
+		);
+	});
+
+	test("leaf and family pages head with the summary alone", () => {
+		expect(helpText(web, "on").split("\n")[0]).toBe("turn on");
+		expect(helpText(web, "cookies").split("\n")[0]).toBe(
+			"manage stored cookies",
+		);
+	});
+
+	test("a choice match without a label declares and renders normally", () => {
+		expect(helpText(actuatish)).toBe(
+			[
+				"actuate a group or toolset",
+				"  /actuatish <all | <group> | +<toolset>>",
+				"",
+				"list groups",
+				"  /actuatish list",
+				"",
+				"toggle a toolset",
+				"  /actuatish @<toolset>",
 				"",
 				DEFAULT_FOOTER,
 			].join("\n"),
@@ -88,31 +126,31 @@ describe("help renderers", () => {
 	test("helpText renders the family page: the bare block leads, blocks, notes, footer", () => {
 		expect(helpText(web)).toBe(
 			[
-				"web",
+				"manage browser settings",
 				"  /web",
 				"",
-				"on — turn on",
+				"turn on",
 				"  /web on",
 				"",
-				"off — turn off",
+				"turn off",
 				"  /web off",
 				"",
-				"learn — learn mode",
+				"learn mode",
 				"  /web learn",
 				"",
-				"status — detailed status",
+				"detailed status",
 				"  /web status",
 				"",
-				"install — install a browser",
+				"install a browser",
 				"  /web install [chromium | firefox]",
 				"",
-				"profile — manage browser profiles",
+				"manage browser profiles",
 				"  /web profile",
 				"",
-				"cookies — manage stored cookies",
+				"manage stored cookies",
 				"  /web cookies",
 				"",
-				"verb",
+				"handle unknown verbs",
 				"  /web <verb>",
 				"",
 				"Focus mode: /web on|off are refused while focus holds the line.",
@@ -137,7 +175,7 @@ describe("help renderers", () => {
 		// `flags: []` renders exactly what an absent field renders: no flag
 		// area, the form line closing the block.
 		expect(helpText(flagless, "go")).toBe(
-			["go — go", "  /flagless go", "", DEFAULT_FOOTER].join("\n"),
+			["go", "  /flagless go", "", DEFAULT_FOOTER].join("\n"),
 		);
 	});
 
@@ -162,25 +200,14 @@ describe("help renderers", () => {
 	});
 
 	test("a freeform tail renders the declared suffix", () => {
-		const note = defineCommand({
-			name: "note",
-			rules: [
-				{
-					id: "add",
-					match: { kind: "bare" },
-					summary: "take a note",
-					freeform: { label: "<message>" },
-				},
-			],
-		});
-		expect(usageLine(note, "add")).toBe("Usage: /note [-- <message>]");
-		// The bare rule's own page: the level's name heads it, the tail rides
+		expect(usageLine(notebare, "note")).toBe("Usage: /notebare [-- <message>]");
+		// The bare rule's own page: its summary heads it, the tail rides
 		// the form line, the Free text line beneath, the footer closing as on
 		// every page.
-		expect(helpText(note, "add")).toBe(
+		expect(helpText(notebare, "note")).toBe(
 			[
-				"note — take a note",
-				"  /note [-- <message>]",
+				"take a note",
+				"  /notebare [-- <message>]",
 				`  Free text: ${DEFAULT_TAIL}`,
 				"",
 				DEFAULT_FOOTER,
@@ -196,10 +223,10 @@ describe("help renderers", () => {
 		// rule's block carries its tail.
 		expect(helpText(duotail)).toBe(
 			[
-				"duotail",
+				"print duotail state",
 				"  /duotail",
 				"",
-				"add — add an entry",
+				"add an entry",
 				"  /duotail add [-- <message>]",
 				`  Free text: ${DEFAULT_TAIL}`,
 				"",
@@ -218,7 +245,7 @@ describe("help renderers", () => {
 		// The bare rule is the page's one block — the footer still closing the
 		// page.
 		expect(helpText(bareish)).toBe(
-			["bareish", "  /bareish", "", DEFAULT_FOOTER].join("\n"),
+			["print bareish state", "  /bareish", "", DEFAULT_FOOTER].join("\n"),
 		);
 	});
 
@@ -252,7 +279,7 @@ describe("help renderers", () => {
 		// structure stay the library's.
 		expect(helpText(notish, "add", { tail: "the rest is text." })).toBe(
 			[
-				"add",
+				"add a note",
 				"  /notish add [-- <message>]",
 				"  Flags:",
 				"    --loud — verbose output",

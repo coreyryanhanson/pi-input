@@ -13,7 +13,6 @@ import {
 } from "../src/command/index.ts";
 import { flagNameOf } from "../src/command/flags.ts";
 import { scan } from "../src/internal/parse.ts";
-import { joinParts } from "../src/command/derive.ts";
 import { choicesOf, flagsOf } from "../src/command/spec.ts";
 import { expect } from "vitest";
 
@@ -43,6 +42,16 @@ export async function expectRow(
 		items === null ? [] : items.map((item) => item.value),
 		JSON.stringify(prefix),
 	).toEqual([...expected]);
+}
+
+/** Asserts a matrix of rows with expectRow. */
+export async function expectRows(
+	complete: (prefix: string) => Promise<AutocompleteItem[] | null>,
+	rows: readonly (readonly [string, readonly string[] | null])[],
+): Promise<void> {
+	for (const [prefix, expected] of rows) {
+		await expectRow(complete, prefix, expected);
+	}
 }
 
 /** Narrow a route to one arm, throwing with the whole route on any other
@@ -116,7 +125,7 @@ function flagSeeds(command: Command): string[] {
 				// A `sub` recurses only under a words match (validated), so the
 				// selector head is the match's word.
 				const word = rule.match.kind === "words" ? rule.match.word : "";
-				walk(rule.sub, joinParts(address, word));
+				walk(rule.sub, [address, word].filter((part) => part !== "").join(" "));
 			}
 		}
 	};

@@ -22,11 +22,6 @@ export type Match =
 	| { kind: "word-prefix"; prefix: string }
 	| {
 			kind: "choice";
-			/** The rule's reader-facing heading identity on the derived help
-			 * blocks; render only — routing, matching and completion never read
-			 * it. Declared beside `options`, so the identity travels with the
-			 * claim on the level's first token. */
-			label: string;
 			options: readonly ChoiceOption[];
 	  }
 	| { kind: "fallback" }
@@ -82,8 +77,8 @@ export interface ChoiceSlot {
 export interface SubRule {
 	id: string;
 	match: Extract<Match, { kind: "words" }>;
-	/** One-line description; fills the help heading's right side. */
-	summary?: string;
+	/** The block's help heading; one line of visible text. */
+	summary: string;
 	/** Verb family nested under this rule (may end in a fallback). */
 	sub: Group;
 	// A family rule never runs, so the run fields below are declared
@@ -102,8 +97,8 @@ export interface SubRule {
 export interface BareRule {
 	id: string;
 	match: Extract<Match, { kind: "bare" }>;
-	/** One-line description; fills the help heading's right side. */
-	summary?: string;
+	/** The block's help heading; one line of visible text. */
+	summary: string;
 	details?: readonly string[];
 	flags?: readonly FlagEntry[];
 	/** The freeform tail: the raw remainder after a `--` separator; the
@@ -132,8 +127,8 @@ export interface LeafRule {
 	/** Truly bare input renders the rule's help block instead of the `missing`
 	 * refusal; declarable only where it can answer, which validation pins. */
 	bareHelp?: true;
-	/** One-line description; fills the help heading's right side. */
-	summary?: string;
+	/** The block's help heading; one line of visible text. */
+	summary: string;
 	details?: readonly string[];
 	flags?: readonly FlagEntry[];
 	/** The freeform tail: the raw remainder after a `--` separator; the
@@ -201,11 +196,10 @@ export function requiredPrefix(rule: Rule): number {
 
 /** Every `{ index, slot }` pair over the rule's choices — the declared slot
  * choice and the match form's alike, in position order. The choice-position
- * readers (the judge's enum check, the reserved-word exemption, the
- * completion walker's per-choice offers, the reserved-literal derivation,
- * validation) read this accessor rather than `slots` (see `slotsOf`), so a
- * rule carrying both sites' choices judges, completes and reserves through
- * one list. */
+ * readers (the judge's enum check and reserved-word exemption, the
+ * completion walker's per-choice offers, and the test helpers) read this
+ * accessor rather than `slots` (see `slotsOf`), so a rule carrying both
+ * sites' choices judges and completes through one list. */
 export function choicesOf(rule: Rule): { index: number; slot: ChoiceSlot }[] {
 	const choices: { index: number; slot: ChoiceSlot }[] = [];
 	for (const [index, slot] of slotsOf(rule).entries()) {
@@ -215,9 +209,8 @@ export function choicesOf(rule: Rule): { index: number; slot: ChoiceSlot }[] {
 }
 
 /** The entry's declared flags: a set's members, or the single entry alone.
- * The one unwrap every flag reader shares — help renders, validation
- * checks, matching resolves and the completer offers through this list,
- * never the union directly. */
+ * The one unwrap flag resolution, validation and the completer share; help
+ * renders the entries directly. */
 export function flagsOf(entry: FlagEntry): readonly Flag[] {
 	return entry.kind === "set" ? entry.flags : [entry];
 }

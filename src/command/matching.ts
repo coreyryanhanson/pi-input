@@ -1,8 +1,8 @@
 /**
  * The command matching shared by routing and completion: how a rule claims
  * the words at its level and whether the claimed rule descends or runs
- * (`settle`), plus the claimer lookup the verdict and the completion walker
- * read (`claimerOf`). The run-a-rule verdict — positional
+ * (`settle`), plus the claimer lookup flag-acceptance probing and the
+ * completion walker read (`claimerOf`). The run-a-rule verdict — positional
  * judgment and reserved words — lives in `judge.ts`, and the flag grammar
  * both consumers read in `flags.ts`.
  * This module sees structure only — the raw line was already split and

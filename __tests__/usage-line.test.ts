@@ -18,7 +18,13 @@ describe("the usage line derived from the rules", () => {
 	test("a level whose only rule is the bare home rule renders the address alone", () => {
 		const spec = defineCommand({
 			name: "only",
-			rules: [{ id: "home", match: { kind: "bare" } }],
+			rules: [
+				{
+					id: "home",
+					match: { kind: "bare" },
+					summary: "print state",
+				},
+			],
 		});
 		expect(describeCommand(spec)).toBe("/only");
 		expect(usageLine(spec)).toBe("Usage: /only");
@@ -31,7 +37,14 @@ describe("the usage line derived from the rules", () => {
 	test("an omitted freeform label renders the spec default `<free text>`", () => {
 		const spec = defineCommand({
 			name: "note",
-			rules: [{ id: "note", match: { kind: "bare" }, freeform: {} }],
+			rules: [
+				{
+					id: "note",
+					match: { kind: "bare" },
+					summary: "take a note",
+					freeform: {},
+				},
+			],
 		});
 		expect(describeCommand(spec)).toBe("/note [-- <free text>]");
 	});
@@ -49,18 +62,28 @@ describe("the usage line derived from the rules", () => {
 	test("a family renders its selector plus <subcommand>; its children stay in its own line", () => {
 		const sub = defineGroup({
 			rules: [
-				{ id: "home", match: { kind: "bare" } },
+				{
+					id: "home",
+					match: { kind: "bare" },
+					summary: "manage cookies",
+				},
 				{
 					id: "list",
 					match: { kind: "words", word: "list" },
 					slots: [{ kind: "word", name: "file" }],
+					summary: "list cookies",
 				},
 			],
 		});
 		const spec = defineCommand({
 			name: "fam",
 			rules: [
-				{ id: "cookies", match: { kind: "words", word: "cookies" }, sub },
+				{
+					id: "cookies",
+					match: { kind: "words", word: "cookies" },
+					sub,
+					summary: "manage cookies",
+				},
 			],
 		});
 		expect(describeCommand(spec)).toBe("/fam cookies <subcommand>");
@@ -69,11 +92,24 @@ describe("the usage line derived from the rules", () => {
 
 	test("a family whose own rules contribute nothing still renders <subcommand> in its parent's line", () => {
 		const sub = defineGroup({
-			rules: [{ id: "home", match: { kind: "bare" } }],
+			rules: [
+				{
+					id: "home",
+					match: { kind: "bare" },
+					summary: "print kids state",
+				},
+			],
 		});
 		const spec = defineCommand({
 			name: "fam",
-			rules: [{ id: "kids", match: { kind: "words", word: "kids" }, sub }],
+			rules: [
+				{
+					id: "kids",
+					match: { kind: "words", word: "kids" },
+					sub,
+					summary: "manage kids",
+				},
+			],
 		});
 		expect(describeCommand(spec)).toBe("/fam kids <subcommand>");
 		expect(usageLine(spec, "kids")).toBe("Usage: /fam kids");
@@ -86,6 +122,7 @@ describe("the usage line derived from the rules", () => {
 				{
 					id: "first",
 					match: { kind: "words", word: "first" },
+					summary: "first command",
 					flags: [
 						{
 							kind: "bool",
@@ -94,7 +131,11 @@ describe("the usage line derived from the rules", () => {
 						},
 					],
 				},
-				{ id: "second", match: { kind: "words", word: "second" } },
+				{
+					id: "second",
+					match: { kind: "words", word: "second" },
+					summary: "second command",
+				},
 			],
 		});
 		expect(describeCommand(spec)).toBe("/ord first | second");
@@ -105,7 +146,14 @@ describe("the usage line derived from the rules", () => {
 	): string {
 		const spec = defineCommand({
 			name: "d",
-			rules: [{ id: "go", match: { kind: "words", word: "go" }, ...extra }],
+			rules: [
+				{
+					id: "go",
+					match: { kind: "words", word: "go" },
+					summary: "go",
+					...extra,
+				},
+			],
 		});
 		return usageLine(spec, "go");
 	}

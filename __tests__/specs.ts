@@ -4,6 +4,7 @@ import {
 	fixed,
 	free,
 	glyph,
+	type Command,
 } from "../src/command/index.ts";
 
 // Engine fixtures for the route/help/completion suites; the consumer
@@ -13,7 +14,11 @@ import {
 
 const cookies = defineGroup({
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage stored cookies",
+		},
 		{
 			id: "list",
 			match: { kind: "words", word: "list" },
@@ -74,7 +79,11 @@ const cookies = defineGroup({
 
 const profile = defineGroup({
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage browser profiles",
+		},
 		{
 			id: "list",
 			match: { kind: "words", word: "list" },
@@ -145,7 +154,11 @@ export const web = defineCommand({
 	name: "web",
 	notes: ["Focus mode: /web on|off are refused while focus holds the line."],
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage browser settings",
+		},
 		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
 		{
 			id: "off",
@@ -190,6 +203,7 @@ export const web = defineCommand({
 			id: "unknown",
 			match: { kind: "fallback" },
 			slots: [{ kind: "word", name: "verb" }],
+			summary: "handle unknown verbs",
 		},
 	],
 });
@@ -224,6 +238,7 @@ export const tboxish = defineCommand({
 					optional: true,
 				},
 			],
+			summary: "toggle a toolset",
 		},
 		{
 			id: "group",
@@ -236,6 +251,7 @@ export const tboxish = defineCommand({
 					optional: true,
 				},
 			],
+			summary: "edit or remove a group",
 		},
 		{
 			id: "toggle",
@@ -248,6 +264,7 @@ export const tboxish = defineCommand({
 					optional: true,
 				},
 			],
+			summary: "toggle a group",
 		},
 	],
 });
@@ -258,7 +275,11 @@ export const tboxish = defineCommand({
 export const kbish = defineCommand({
 	name: "kbish",
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage the KB scope",
+		},
 		{
 			id: "all",
 			match: { kind: "words", word: "all" },
@@ -280,6 +301,7 @@ export const kbish = defineCommand({
 					options: [fixed("on"), fixed("off")],
 				},
 			],
+			summary: "toggle a KB",
 		},
 	],
 });
@@ -319,6 +341,7 @@ export const valish = defineCommand({
 				},
 				{ kind: "value", name: "code", description: "the authorization code" },
 			],
+			summary: "grab a code",
 		},
 	],
 });
@@ -339,8 +362,13 @@ export const glyphish = defineCommand({
 					options: [fixed("all"), glyph("+", "toolset")],
 				},
 			],
+			summary: "pick a toolset",
 		},
-		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list toolsets",
+		},
 	],
 });
 
@@ -362,8 +390,13 @@ export const freeish = defineCommand({
 					options: [fixed("all"), free("group")],
 				},
 			],
+			summary: "pick a group",
 		},
-		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list groups",
+		},
 	],
 });
 
@@ -385,6 +418,7 @@ export const soloCmd = defineCommand({
 			bareHelp: true,
 			details: ["Everything off, one unit on."],
 			flags: [{ kind: "bool", name: "quiet", description: "suppress output" }],
+			summary: "run a single unit",
 		},
 	],
 });
@@ -407,6 +441,7 @@ export const tailish = defineCommand({
 					options: [fixed("on"), fixed("off")],
 				},
 			],
+			summary: "set a key to on or off",
 		},
 	],
 });
@@ -420,23 +455,31 @@ export const manyish = defineCommand({
 			id: "a",
 			match: { kind: "words", word: "a" },
 			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			summary: "first flag command",
 		},
 		{
 			id: "b",
 			match: { kind: "words", word: "b" },
 			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			summary: "second flag command",
 		},
 		{
 			id: "c",
 			match: { kind: "words", word: "c" },
 			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			summary: "third flag command",
 		},
 		{
 			id: "d",
 			match: { kind: "words", word: "d" },
 			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			summary: "fourth flag command",
 		},
-		{ id: "e", match: { kind: "words", word: "e" } },
+		{
+			id: "e",
+			match: { kind: "words", word: "e" },
+			summary: "fifth command",
+		},
 	],
 });
 
@@ -450,13 +493,15 @@ export const mixedish = defineCommand({
 			id: "home",
 			match: { kind: "bare" },
 			flags: [{ kind: "bool", name: "v", description: "verbose output" }],
+			summary: "mixed level home",
 		},
-		{ id: "a", match: { kind: "words", word: "a" } },
+		{ id: "a", match: { kind: "words", word: "a" }, summary: "a command" },
 		{
 			id: "toolset",
 			match: { kind: "word-prefix", prefix: "+t" },
 			slots: [{ kind: "word", name: "toolset" }],
 			flags: [{ kind: "bool", name: "v", description: "verbose output" }],
+			summary: "toggle a toolset",
 		},
 	],
 });
@@ -474,6 +519,7 @@ export const notish = defineCommand({
 			match: { kind: "words", word: "add" },
 			flags: [{ kind: "bool", name: "loud", description: "verbose output" }],
 			freeform: { label: "<message>" },
+			summary: "add a note",
 		},
 	],
 });
@@ -489,6 +535,7 @@ export const wideish = defineCommand({
 				{ kind: "word", name: "b" },
 				{ kind: "word", name: "c" },
 			],
+			summary: "hold three values",
 		},
 	],
 });
@@ -508,6 +555,7 @@ export const sendish = defineCommand({
 				},
 			],
 			freeform: { label: "<note>" },
+			summary: "send a note",
 		},
 	],
 });
@@ -520,6 +568,7 @@ export const fallbackish = defineCommand({
 			match: { kind: "fallback" },
 			slots: [{ kind: "word", name: "group" }],
 			freeform: { label: "<message>" },
+			summary: "say a message",
 		},
 	],
 });
@@ -532,6 +581,7 @@ export const prefixish = defineCommand({
 			match: { kind: "word-prefix", prefix: "+" },
 			slots: [{ kind: "word", name: "toolset" }],
 			freeform: { label: "<message>" },
+			summary: "message a toolset",
 		},
 	],
 });
@@ -543,6 +593,7 @@ export const notebare = defineCommand({
 			id: "note",
 			match: { kind: "bare" },
 			freeform: { label: "<message>" },
+			summary: "take a note",
 		},
 	],
 });
@@ -554,7 +605,11 @@ export const notebare = defineCommand({
 export const duotail = defineCommand({
 	name: "duotail",
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "print duotail state",
+		},
 		{
 			id: "add",
 			match: { kind: "words", word: "add" },
@@ -584,8 +639,13 @@ export const choicy = defineCommand({
 				},
 				{ kind: "word", name: "name" },
 			],
+			summary: "pick a value",
 		},
-		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list values",
+		},
 	],
 });
 
@@ -599,15 +659,112 @@ export const actuatish = defineCommand({
 			id: "actuate",
 			match: {
 				kind: "choice",
-				label: "actuate",
 				options: [fixed("all"), free("group"), glyph("+", "toolset")],
 			},
+			summary: "actuate a group or toolset",
 		},
-		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list groups",
+		},
 		{
 			id: "toolset",
 			match: { kind: "word-prefix", prefix: "@" },
 			slots: [{ kind: "word", name: "toolset" }],
+			summary: "toggle a toolset",
 		},
 	],
 });
+
+// An optional choice carrying a free option beside fixed words, after a
+// word-prefix subject: the fixed words stay offered and rendered beside the
+// free placeholder, and a reserved word only the free option would fill is
+// data.
+export const optfree = defineCommand({
+	name: "optfree",
+	rules: [
+		{
+			id: "tool",
+			match: { kind: "word-prefix", prefix: "+" },
+			slots: [
+				{ kind: "word", name: "toolset" },
+				{
+					kind: "choice",
+					options: [fixed("on"), fixed("off"), free("value")],
+					optional: true,
+				},
+			],
+			summary: "flip or set one toolset",
+		},
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list toolsets",
+		},
+	],
+});
+
+// A two-character glyph, for mid-glyph states the one-character `+` glyph of
+// tboxish cannot reach: `x` is a strict prefix of `xx`, and an x-prefixed
+// selector stands beside the completing glyph.
+export const twoglyph = defineCommand({
+	name: "twoglyph",
+	rules: [
+		{
+			id: "xx",
+			match: { kind: "word-prefix", prefix: "xx" },
+			slots: [{ kind: "word", name: "toolset" }],
+			summary: "apply a glyph subject",
+		},
+		{
+			id: "xray",
+			match: { kind: "words", word: "xray" },
+			summary: "x-ray vision",
+		},
+	],
+});
+
+// The same two-character reach for a choice glyph: `+` is a strict prefix of
+// `++`, so mid-glyph the bare row stands while the free option's supplier waits
+// for the complete glyph.
+export const plusplus = defineCommand({
+	name: "plusplus",
+	rules: [
+		{
+			id: "pick",
+			match: {
+				kind: "choice",
+				options: [fixed("on"), free("value"), glyph("++", "toolset")],
+			},
+			summary: "pick a value",
+		},
+	],
+});
+
+/** Every engine fixture, so the offer sweep enrolls a new fixture in one place. */
+export const allSpecs: readonly Command[] = [
+	web,
+	tboxish,
+	kbish,
+	bareless,
+	valish,
+	glyphish,
+	freeish,
+	soloCmd,
+	tailish,
+	manyish,
+	mixedish,
+	notish,
+	wideish,
+	sendish,
+	fallbackish,
+	prefixish,
+	notebare,
+	duotail,
+	choicy,
+	actuatish,
+	optfree,
+	twoglyph,
+	plusplus,
+];

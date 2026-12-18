@@ -67,9 +67,10 @@ grammar:
 
 `pi-input/command` turns a declarative spec into dispatch, help, usage and error
 pointers. Declare the command once; parsing, help and errors come from the
-shared import — a new `/foo` command adds only its command semantics. The
-declared spec is deep-frozen: `defineCommand` returns it as authored, and an
-in-place edit afterwards throws — declare a new spec instead.
+shared import — a new `/foo` command adds only its command semantics. Every rule
+declares a required one-line `summary`, which heads its help block. The declared
+spec is deep-frozen: `defineCommand` returns it as authored, and an in-place
+edit afterwards throws — declare a new spec instead.
 
 ```ts
 import {
@@ -83,15 +84,16 @@ import {
 // match kinds literal, which the path derivation (`CommandPaths`) computes from.
 const cookies = defineGroup({
 	rules: [
-		{ id: "home", match: { kind: "bare" } }, // bare /web cookies: list
+		{ id: "home", match: { kind: "bare" }, summary: "list cookies" }, // bare /web cookies: list
 		{
 			id: "list",
 			match: { kind: "words", word: "list" },
-			summary: "list cookies"
+			summary: "list saved cookies"
 		},
 		{
 			id: "clear",
 			match: { kind: "words", word: "clear" },
+			summary: "clear cookies",
 			flags: [
 				{
 					kind: "bool",
@@ -106,16 +108,18 @@ const cookies = defineGroup({
 const web = defineCommand({
 	name: "web",
 	rules: [
-		{ id: "home", match: { kind: "bare" } }, // bare /web: live status + menu
+		{ id: "home", match: { kind: "bare" }, summary: "live status + menu" }, // bare /web: live status + menu
 		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
 		{
 			id: "cookies",
 			match: { kind: "words", word: "cookies" },
+			summary: "manage cookies",
 			sub: cookies
 		},
 		{
 			id: "unknown",
 			match: { kind: "fallback" },
+			summary: "handle unknown input",
 			slots: [{ kind: "word", name: "verb" }]
 		}
 	]
@@ -154,10 +158,7 @@ and `--help`). Five match kinds:
   the rule unclaimed and matching continues at the level — the wrong verb is
   simply not this rule. A declared choice slot after the match closes the rule:
   a rule carries the match choice plus at most one declared choice slot, and the
-  two share one option vocabulary — no identity repeated across them. The choice
-  declares a required `label` beside its `options` — the reader-facing heading
-  identity the rule's help block heads by (render only; routing and matching
-  never read it).
+  two share one option vocabulary — no identity repeated across them.
 - `fallback` — the level's absorber: matches whatever remains at its level
   (after at least one word), its first token being whatever no own claim took.
   Its position among the level's rules is unconstrained and display-only. It is
@@ -355,19 +356,20 @@ All read the same spec, so help cannot drift from dispatch:
   not rendered — narrow with `if (r.kind !== "run")` first, the parameter type
   (`NoticeRoute`) enforcing it.
 - `helpText(command, path?, wording?)` — the help page: blocks of one grammar
-  derived from the spec. A block is its heading (`name — summary`), the rule's
-  `details` where declared (a leaf's own page and a family's bare block render
-  them, the family's other blocks omit them), its full grammar form, its flag
-  area (above), and the `Free text:` line when the rule declares a tail. A path
-  resolving to a rule renders that rule's leaf page (heading, details, blank
-  line, form, flag area, footer); the root or a family renders one block per
-  rule, the bare rule's block leading, the level's `notes` following the blocks,
-  and the footer (`Add --help to any command for its page.`) last — every help
-  page closes with it, the hint's `any` covering the commands a page doesn't
-  list, a leaf's parents included. A level with no blocks at all degrades to its
-  collapsed usage form as the body, the footer still closing the page. `wording`
-  (the exported `HelpWording` record) overrides the tail sentence (`tail`) and
-  the footer (`footer`); the pinned defaults are exported as `DEFAULT_TAIL` and
+  derived from the spec. A block is its heading (the rule's `summary`, alone;
+  `summary` is required on every rule), the rule's `details` where declared (a
+  leaf's own page and a family's bare block render them, the family's other
+  blocks omit them), its full grammar form, its flag area (above), and the
+  `Free text:` line when the rule declares a tail. A path resolving to a rule
+  renders that rule's leaf page (heading, details, blank line, form, flag area,
+  footer); the root or a family renders one block per rule, the bare rule's
+  block leading, the level's `notes` following the blocks, and the footer
+  (`Add --help to any command for its page.`) last — every help page closes with
+  it, the hint's `any` covering the commands a page doesn't list, a leaf's
+  parents included. A level with no blocks at all degrades to its collapsed
+  usage form as the body, the footer still closing the page. `wording` (the
+  exported `HelpWording` record) overrides the tail sentence (`tail`) and the
+  footer (`footer`); the pinned defaults are exported as `DEFAULT_TAIL` and
   `DEFAULT_FOOTER`. The overrides apply to `helpText` and, forwarded for help
   routes, to `renderRoute`.
 - `usageLine(command, path?)` — `usageLine(web, "cookies/remove")` →
@@ -384,8 +386,9 @@ All read the same spec, so help cannot drift from dispatch:
   validation. Reservation is tree-scoped — takes the command for the full
   vocabulary the router enforces against. Over-reservation fails loud (a
   supplied name colliding with a declared word is refused at the write gate);
-  under-reservation fails latent — the future word that is not in today's tree.
-  The exclusion never crosses commands: each command routes its own namespace.
+  under-reservation fails latent — the future word not yet in the command's
+  tree. The exclusion never crosses commands: each command routes its own
+  namespace.
 
 A level's usage line derives from its rules — no level declares one: one entry
 per rule in declaration order, joined by a spaced pipe — the rule's selector
@@ -398,11 +401,12 @@ Renderer paths are the route path: rule ids `/`-joined without the command name
 handler `input.path` use, so a handler can re-render help for its own path with
 `helpText(command, input.path)`. The path argument is type-checked
 (`CommandNodePaths`), so a mistyped literal fails to compile and a notice
-route's path flows into `renderRoute` uncast. Every rendered invocation — usage
-lines, help pages, error sentences and pointers — derives from the typed match
-(the declared `word`, the prefix glyph), never from the rule id: bare and
-fallback rules render as their level's address, so any text the engine renders
-routes back when typed. Rule ids stay internal identity (handler keys, route
+route's path flows into `renderRoute` uncast. Every rendered address and grammar
+— usage lines, help-page form lines, error sentences and pointers — derives from
+the typed match (the declared `word`, the prefix glyph), never from the rule id:
+bare and fallback rules render as their level's address, so any text the engine
+renders routes back when typed. Summaries, details, notes and flag descriptions
+are caller-owned prose. Rule ids stay internal identity (handler keys, route
 paths) and need not be typeable.
 
 ## Command argument completions
@@ -445,9 +449,12 @@ cursor and completes as one.
 
 A candidate is offered only when committing it keeps the line routable — or
 leaves it under its payload room, an unfilled required slot the next words
-repair — so the popup never offers a line the router can never accept. At a dead
-prefix nothing is offered but `--help`; a line whose payload room is full offers
-no next word but keeps its flags.
+repair — so the popup never offers a line the router can never accept. The
+deliberate exception is the open-ended candidate — a bare glyph (`+`) and a
+value flag's `--name=` — which ends mid-token for the user to finish and routes
+to that token's own `incomplete-glyph` / `empty-value` refusal if submitted. At
+a dead prefix nothing is offered but `--help`; a line whose payload room is full
+offers no next word but keeps its flags.
 
 ### Suppliers
 

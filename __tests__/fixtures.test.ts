@@ -12,9 +12,9 @@
  * - `/web` from pi-lean-portal (the toggle ladder, `profile`).
  * - `/kb` from gnubrain (the merged toggle arms).
  *
- * The `optfree` and `leadfree` specs are purpose-written engine fixtures, not
- * consumer grammars — they exist to pin choice-slot geometry the consumers do
- * not exercise.
+ * The `optfree`, `twoglyph` and `plusplus` specs are engine fixtures in
+ * `specs.ts`; the consumer grammars and cross-family scenario fixtures live
+ * below.
  *
  * Wording the specs force: value flags are `--flag=value` everywhere, `help`
  * is payload rather than an alias, and unknown-subcommand/misuse input
@@ -40,10 +40,34 @@ import {
 } from "../src/command/index.ts";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { describe, expect, expectTypeOf, test } from "vitest";
-import { asError, asRun, expectRow, sweepOffers, valuesOf } from "./helpers.ts";
+import {
+	asError,
+	asRun,
+	expectRow,
+	expectRows,
+	sweepOffers,
+	valuesOf,
+} from "./helpers.ts";
+import { optfree, plusplus, twoglyph } from "./specs.ts";
 
 type RunRoute = Partial<Extract<Route, { kind: "run" }>>;
 type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
+
+const INIT_FLAGS = [
+	["grant", "the grant type"],
+	["token-url", "the OAuth token endpoint"],
+	["authorize-url", "the OAuth authorize endpoint"],
+	["client-id", "the OAuth client id"],
+	["client-secret", "the OAuth client secret"],
+	["scopes", "the requested scopes"],
+	["token-endpoint-auth-method", "the token endpoint auth method"],
+	["redirect-uri", "the OAuth redirect URI"],
+	["authorize-params", "extra authorize parameters"],
+	["code", "the authorization code"],
+] as const;
+const INIT_FLAG_LINES = INIT_FLAGS.map(
+	([name, description]) => `    --${name}=<value> — ${description}`,
+);
 
 // ---------------------------------------------------------------------------
 // /api — from pi-lean-host
@@ -55,7 +79,11 @@ type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
 // --status/--refresh/--revoke bools and --code/--redirect-uri values.
 const oauth = defineGroup({
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage OAuth tokens",
+		},
 		{
 			id: "init",
 			match: { kind: "words", word: "init" },
@@ -135,7 +163,11 @@ const oauth = defineGroup({
 // word slots (<domain>, <spec>), so a spec containing spaces must be quoted.
 const bootstrap = defineGroup({
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "show bootstrap usage",
+		},
 		{
 			id: "oauth",
 			match: { kind: "words", word: "oauth" },
@@ -143,11 +175,13 @@ const bootstrap = defineGroup({
 				{ kind: "word", name: "domain" },
 				{ kind: "word", name: "spec" },
 			],
+			summary: "bootstrap oauth with a domain and spec",
 		},
 		{
 			id: "unknown-mode",
 			match: { kind: "fallback" },
 			slots: [{ kind: "word", name: "mode" }],
+			summary: "bootstrap another mode",
 		},
 	],
 });
@@ -161,7 +195,11 @@ const bootstrap = defineGroup({
 const api = defineCommand({
 	name: "api",
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage API tools",
+		},
 		{
 			id: "on",
 			match: { kind: "words", word: "on" },
@@ -245,6 +283,7 @@ const api = defineCommand({
 			id: "unknown",
 			match: { kind: "fallback" },
 			slots: [{ kind: "word", name: "verb" }],
+			summary: "handle unknown API subcommands",
 		},
 	],
 });
@@ -478,24 +517,15 @@ describe("fixture /api: help", () => {
 	test("family pages and rule pages", () => {
 		expect(helpText(api, "oauth")).toBe(
 			[
-				"oauth",
+				"manage OAuth tokens",
 				"  /api oauth",
 				"",
-				"init — guide-less bootstrap (no oauth2 guide needed)",
+				"guide-less bootstrap (no oauth2 guide needed)",
 				"  /api oauth init <domain>",
 				"  Flags:",
-				"    --grant=<value> — the grant type",
-				"    --token-url=<value> — the OAuth token endpoint",
-				"    --authorize-url=<value> — the OAuth authorize endpoint",
-				"    --client-id=<value> — the OAuth client id",
-				"    --client-secret=<value> — the OAuth client secret",
-				"    --scopes=<value> — the requested scopes",
-				"    --token-endpoint-auth-method=<value> — the token endpoint auth method",
-				"    --redirect-uri=<value> — the OAuth redirect URI",
-				"    --authorize-params=<value> — extra authorize parameters",
-				"    --code=<value> — the authorization code",
+				...INIT_FLAG_LINES,
 				"",
-				"domain — mint a token and stamp the token store",
+				"mint a token and stamp the token store",
 				"  /api oauth <domain> [<grant>]",
 				"  Flags:",
 				"    --status — include status lines",
@@ -507,16 +537,16 @@ describe("fixture /api: help", () => {
 				DEFAULT_FOOTER,
 			].join("\n"),
 		);
-		// The fallback block heads by its first word slot's name.
+		// The fallback block heads by its summary.
 		expect(helpText(api, "bootstrap")).toBe(
 			[
-				"bootstrap",
+				"show bootstrap usage",
 				"  /api bootstrap",
 				"",
-				"oauth",
+				"bootstrap oauth with a domain and spec",
 				"  /api bootstrap oauth <domain> <spec>",
 				"",
-				"mode",
+				"bootstrap another mode",
 				"  /api bootstrap <mode>",
 				"",
 				DEFAULT_FOOTER,
@@ -524,7 +554,7 @@ describe("fixture /api: help", () => {
 		);
 		expect(helpText(api, "verify")).toBe(
 			[
-				"verify — verify a guide's ops against its live API (stamps verified)",
+				"verify a guide's ops against its live API (stamps verified)",
 				"  /api verify <domain> [<guide>]",
 				"  Flags:",
 				"    --force — skip the confirmation prompt",
@@ -534,23 +564,14 @@ describe("fixture /api: help", () => {
 		);
 		expect(helpText(api, "oauth/init")).toBe(
 			[
-				"init — guide-less bootstrap (no oauth2 guide needed)",
+				"guide-less bootstrap (no oauth2 guide needed)",
 				"Interactive (TUI) users get a wizard; headless callers pass flags.",
 				"auth-code completion (headless two-call): re-run with the same",
 				"flags plus --code=<redirect-url-or-code>.",
 				"",
 				"  /api oauth init <domain>",
 				"  Flags:",
-				"    --grant=<value> — the grant type",
-				"    --token-url=<value> — the OAuth token endpoint",
-				"    --authorize-url=<value> — the OAuth authorize endpoint",
-				"    --client-id=<value> — the OAuth client id",
-				"    --client-secret=<value> — the OAuth client secret",
-				"    --scopes=<value> — the requested scopes",
-				"    --token-endpoint-auth-method=<value> — the token endpoint auth method",
-				"    --redirect-uri=<value> — the OAuth redirect URI",
-				"    --authorize-params=<value> — extra authorize parameters",
-				"    --code=<value> — the authorization code",
+				...INIT_FLAG_LINES,
 				"",
 				DEFAULT_FOOTER,
 			].join("\n"),
@@ -573,7 +594,11 @@ describe("fixture /api: help", () => {
 const defaults = defineCommand({
 	name: "defaults",
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "print settings defaults",
+		},
 		{
 			id: "show",
 			match: { kind: "words", word: "show" },
@@ -663,23 +688,23 @@ describe("fixture /tbox defaults: help and reservation", () => {
 	test("the family page and the save rule page", () => {
 		expect(helpText(defaults)).toBe(
 			[
-				"defaults",
+				"print settings defaults",
 				"  /defaults",
 				"",
-				"show — list settings-defaults pins, annotated by scope",
+				"list settings-defaults pins, annotated by scope",
 				"  /defaults show",
 				"",
-				"save — snapshot live on/off state into settings",
+				"snapshot live on/off state into settings",
 				"  /defaults save",
 				"  Flags:",
 				"    --global — apply to every group",
 				"",
-				"clear — remove the toolsetDefaults block from a scope",
+				"remove the toolsetDefaults block from a scope",
 				"  /defaults clear",
 				"  Flags:",
 				"    --global — apply to every group",
 				"",
-				"restore — apply settings defaults to live state now (lifts focus)",
+				"apply settings defaults to live state now (lifts focus)",
 				"  /defaults restore",
 				"",
 				DEFAULT_FOOTER,
@@ -687,7 +712,7 @@ describe("fixture /tbox defaults: help and reservation", () => {
 		);
 		expect(helpText(defaults, "save")).toBe(
 			[
-				"save — snapshot live on/off state into settings",
+				"snapshot live on/off state into settings",
 				"  /defaults save",
 				"  Flags:",
 				"    --global — apply to every group",
@@ -720,7 +745,11 @@ describe("fixture /tbox defaults: help and reservation", () => {
 const tboxList = defineCommand({
 	name: "tbox",
 	rules: [
-		{ id: "home", match: { kind: "bare" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "print toolset list",
+		},
 		{
 			id: "list",
 			match: { kind: "words", word: "list" },
@@ -775,7 +804,7 @@ describe("fixture /tbox list: help", () => {
 	test("the rule page renders the named set section; the views prose stays in details", () => {
 		expect(helpText(tboxList, "list")).toBe(
 			[
-				"list — list tools",
+				"list tools",
 				"Views (mutually exclusive):",
 				"  (default)   grouped by toolset",
 				"  --flat      one row per tool",
@@ -793,33 +822,8 @@ describe("fixture /tbox list: help", () => {
 	});
 });
 
-// Purpose-written, from the in-tree `+<toolset> [on | off]` word-prefix
-// shape: an optional choice carrying a free option beside fixed words. The
-// fixed words stay offered in the popup and rendered beside the free
-// placeholder, and a word only the free option would fill is data — the
-// sibling `list` word makes "list" tree-reserved, so the data side is
-// testable. The subject slot and the choice's free option share the rule's
-// supplier through the per-option calls.
-const optfree = defineCommand({
-	name: "optfree",
-	rules: [
-		{
-			id: "tool",
-			match: { kind: "word-prefix", prefix: "+" },
-			slots: [
-				{ kind: "word", name: "toolset" },
-				{
-					kind: "choice",
-					options: [fixed("on"), fixed("off"), free("value")],
-					optional: true,
-				},
-			],
-			summary: "flip or set one toolset",
-		},
-		{ id: "list", match: { kind: "words", word: "list" } },
-	],
-});
-
+// The subject slot and the choice's free option share the rule's supplier
+// through the per-option calls.
 describe("fixture optfree: the optional choice with a free option", () => {
 	test("the line runs with the choice absent", () => {
 		const r = asRun(route(optfree, "+tools"));
@@ -837,109 +841,6 @@ describe("fixture optfree: the optional choice with a free option", () => {
 		// the offer test and the refusal read one value-aware predicate.
 		await expectRow(complete, "+tools list", null);
 	});
-});
-
-// Purpose-written, from the in-tree `+<toolset> [on | off]` word-prefix
-// shape's leading generalization: a required choice leading a word slot that
-// follows it — the verb fills before any slot after it, as any required slot
-// does, and the free and glyph options share the slot with the word after
-// them.
-const leadfree = defineCommand({
-	name: "leadfree",
-	rules: [
-		{
-			id: "go",
-			match: { kind: "words", word: "go" },
-			slots: [
-				{
-					kind: "choice",
-					options: [free("group"), glyph("+", "toolset")],
-				},
-				{ kind: "word", name: "name" },
-			],
-		},
-	],
-});
-
-describe("fixture leadfree: the leading choice before a word slot", () => {
-	test("the leading choice fills before the slot after it", () => {
-		expect(asRun(route(leadfree, "go web1 target")).args).toEqual([
-			"web1",
-			"target",
-		]);
-		expect(asRun(route(leadfree, "go +paint target")).args).toEqual([
-			"+paint",
-			"target",
-		]);
-	});
-
-	test("a line short of the choice or of the slot after it is missing", () => {
-		for (const line of ["go", "go web1"]) {
-			const r = asError(route(leadfree, line));
-			expect(r.reason, line).toBe("missing");
-		}
-		expect(renderRoute(leadfree, asError(route(leadfree, "go web1")))).toBe(
-			"Expected /leadfree go <<group> | +<toolset>> <name>. See: /leadfree go --help.",
-		);
-	});
-
-	test("a bare glyph at the leading choice outranks the missing slot", () => {
-		const r = asError(route(leadfree, "go +"));
-		expect(r.reason).toBe("incomplete-glyph");
-		expect(asError(route(leadfree, "go + extra")).reason).toBe(
-			"incomplete-glyph",
-		);
-	});
-
-	test("the slot after the leading choice supplies as a plain word slot", async () => {
-		const complete = argumentCompletions(leadfree, {
-			go: (partial) => ["target"].filter((w) => w.startsWith(partial)),
-		});
-		// The choice-position timing rows live on choicy and plusplus; this
-		// fixture pins the geometry — the slot after the choice is a plain
-		// word slot: the committed choice value in `words`, no `option` named.
-		await expectRow(complete, "go web1 ", [
-			"go web1 target ",
-			"go web1 --help ",
-		]);
-	});
-});
-
-// A two-character glyph, for the mid-glyph states the one-character `+`
-// glyph of tboxish cannot reach: `x` is a strict prefix of `xx`, and an
-// x-prefixed selector stands beside the completing glyph.
-const twoglyph = defineCommand({
-	name: "twoglyph",
-	rules: [
-		{
-			id: "xx",
-			match: { kind: "word-prefix", prefix: "xx" },
-			slots: [{ kind: "word", name: "toolset" }],
-		},
-		{
-			id: "xray",
-			match: { kind: "words", word: "xray" },
-			summary: "x-ray vision",
-		},
-	],
-});
-
-// The same two-character reach for a choice glyph: `+` is a strict prefix of
-// `++`, so mid-glyph the bare row stands while the free option's supplier is
-// still the one consulted, and the glyph option's supplier waits for the
-// complete glyph.
-const plusplus = defineCommand({
-	name: "plusplus",
-	rules: [
-		{
-			id: "pick",
-			match: {
-				kind: "choice",
-				label: "pick",
-				options: [fixed("on"), free("value"), glyph("++", "toolset")],
-			},
-		},
-	],
 });
 
 // ---------------------------------------------------------------------------
@@ -979,9 +880,7 @@ describe("fixture /api: argument completions", () => {
 			["oauth ", ["oauth init ", "oauth --help "]],
 			["oauth i", ["oauth init "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 		// The fallback arm completes nothing unsupplied; a partial matching
 		// nothing keeps the popup shut.
 		await expectRow(complete, "j", null);
@@ -996,16 +895,7 @@ describe("fixture /api: argument completions", () => {
 
 	test("value flags complete to the = with no trailing space", async () => {
 		const bareFlags = [
-			"oauth init --grant=",
-			"oauth init --token-url=",
-			"oauth init --authorize-url=",
-			"oauth init --client-id=",
-			"oauth init --client-secret=",
-			"oauth init --scopes=",
-			"oauth init --token-endpoint-auth-method=",
-			"oauth init --redirect-uri=",
-			"oauth init --authorize-params=",
-			"oauth init --code=",
+			...INIT_FLAGS.map(([name]) => `oauth init --${name}=`),
 			"oauth init --help ",
 		];
 		// The domain positional rides in front of every candidate unchanged;
@@ -1029,9 +919,7 @@ describe("fixture /api: argument completions", () => {
 				],
 			],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("owned leaves offer their own flags, never an ancestor's", async () => {
@@ -1060,9 +948,7 @@ describe("fixture /api: argument completions", () => {
 			["on ", ["on --help "]],
 			["bogus ", ["bogus --help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("a committed flag token the leaf rejects is a dead prefix", async () => {
@@ -1077,9 +963,7 @@ describe("fixture /api: argument completions", () => {
 			["secrets -- ", null],
 			["secrets d -- ", null],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("committed flags at a contested position gate each claimer", async () => {
@@ -1096,9 +980,7 @@ describe("fixture /api: argument completions", () => {
 				["oauth --grant=x init ", "oauth --grant=x --help "],
 			],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("dead prefixes offer --help alone; a filtered one shuts the popup", async () => {
@@ -1111,9 +993,7 @@ describe("fixture /api: argument completions", () => {
 			// Uncommitted, it is an ordinary partial token.
 			["--help", ["--help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("quote boundaries feed the value assembly", async () => {
@@ -1126,9 +1006,7 @@ describe("fixture /api: argument completions", () => {
 			// it before the trailing space.
 			['secrets "--d', ['secrets "--delete" ']],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 		const items = await complete('secrets "--d');
 		expect(items?.map((item) => item.label)).toEqual(["--delete"]);
 	});
@@ -1147,9 +1025,7 @@ describe("fixture /tbox defaults: argument completions", () => {
 			["show --global ", ["show --global --help "]],
 			["save x ", ["save x --help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 });
 
@@ -1163,9 +1039,7 @@ describe("argument completions: word-prefix glyph states", () => {
 			["xx ", ["xx --help "]],
 			["xray ", ["xray --help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 });
 
@@ -1188,6 +1062,16 @@ const DOMAINS: Record<string, string[]> = {
 describe("fixture /api: argument completions with suppliers", () => {
 	// The map is annotated, not satisfies'd, so a typo'd key is the compile
 	// error the inline-literal guarantee promises.
+	const verifyPool = (
+		partial: string,
+		slot: CompletionSlot,
+	): readonly string[] => {
+		const pool =
+			slot.position === 0
+				? Object.keys(DOMAINS)
+				: (DOMAINS[slot.words[0] ?? ""] ?? []);
+		return pool.filter((guide) => guide.startsWith(partial));
+	};
 	function apiSuppliers(
 		verifySlots: CompletionSlot[],
 		plainSlots: CompletionSlot[],
@@ -1195,11 +1079,7 @@ describe("fixture /api: argument completions with suppliers", () => {
 		return {
 			verify: (partial, slot) => {
 				verifySlots.push(slot);
-				const pool =
-					slot.position === 0
-						? Object.keys(DOMAINS)
-						: (DOMAINS[slot.words[0] ?? ""] ?? []);
-				return pool.filter((guide) => guide.startsWith(partial));
+				return verifyPool(partial, slot);
 			},
 			"oauth/plain": (partial, slot) => {
 				plainSlots.push(slot);
@@ -1221,9 +1101,7 @@ describe("fixture /api: argument completions with suppliers", () => {
 			// be filtered instead of offered.
 			["t", ["tune "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("a `--`-prefixed supplier candidate is dropped — it could never route", async () => {
@@ -1312,13 +1190,7 @@ describe("fixture /api: argument completions with suppliers", () => {
 		const sync = argumentCompletions(api, apiSuppliers([], []));
 		const asyncApiSuppliers: CompletionSuppliers<typeof api> = {
 			...apiSuppliers([], []),
-			verify: async (partial, slot) => {
-				const pool =
-					slot.position === 0
-						? Object.keys(DOMAINS)
-						: (DOMAINS[slot.words[0] ?? ""] ?? []);
-				return pool.filter((guide) => guide.startsWith(partial));
-			},
+			verify: async (partial, slot) => verifyPool(partial, slot),
 		};
 		const awaited = argumentCompletions(api, asyncApiSuppliers);
 		expect(await valuesOf(awaited, "verify cookies ")).toEqual(
@@ -1438,9 +1310,7 @@ describe("argumentCompletions: twoglyph with a supplier", () => {
 			// A dead committed flag keeps the glyph slot shut too.
 			["--x x", null],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("a supplier `--` word under the glyph stays addressable", async () => {
@@ -1563,7 +1433,6 @@ const webLadder = defineCommand({
 			id: "toggle",
 			match: {
 				kind: "choice",
-				label: "toggle",
 				options: [fixed("on"), fixed("off"), fixed("learn")],
 			},
 			summary: "toggle the web toolset (learn adds web-learn)",
@@ -1613,10 +1482,10 @@ describe("fixture /web toggle ladder: routes and help", () => {
 			"Usage: /web <on | off | learn>",
 		);
 		expect(pointer(webLadder, "toggle")).toBe("See: /web --help.");
-		// The match choice's `label` heads the block; the token selects.
+		// The rule's summary heads the block; the token selects.
 		expect(helpText(webLadder, "toggle")).toBe(
 			[
-				"toggle — toggle the web toolset (learn adds web-learn)",
+				"toggle the web toolset (learn adds web-learn)",
 				"  /web <on | off | learn>",
 				"",
 				DEFAULT_FOOTER,
@@ -1648,7 +1517,6 @@ const profileGroup = defineGroup({
 			id: "mutate",
 			match: {
 				kind: "choice",
-				label: "mutate",
 				options: [fixed("create"), fixed("clear"), fixed("delete")],
 			},
 			slots: [{ kind: "word", name: "name" }],
@@ -1658,7 +1526,6 @@ const profileGroup = defineGroup({
 			id: "bulk",
 			match: {
 				kind: "choice",
-				label: "bulk",
 				options: [fixed("clear-all"), fixed("prune")],
 			},
 			flags: [
@@ -1685,14 +1552,15 @@ const webProfile = defineCommand({
 			id: "toggle",
 			match: {
 				kind: "choice",
-				label: "toggle",
 				options: [fixed("on"), fixed("off"), fixed("learn")],
 			},
+			summary: "toggle the web toolset",
 		},
 		{
 			id: "profile",
 			match: { kind: "words", word: "profile" },
 			sub: profileGroup,
+			summary: "manage browser profiles",
 		},
 	],
 });
@@ -1755,13 +1623,13 @@ describe("fixture /web profile: the mutator and bulk match choices", () => {
 		expect(usageLine(webProfile, "profile/bulk")).toBe(
 			"Usage: /web profile <clear-all | prune>",
 		);
-		// The choice matches head their blocks by the declared `label`; the
-		// form line states the words the reader types.
+		// The rules' summaries head their blocks; the form line states the
+		// words the reader types.
 		expect(helpText(webProfile, "profile")).toContain(
-			"mutate — create, clear or delete a profile by name\n  /web profile <create | clear | delete> <name>",
+			"create, clear or delete a profile by name\n  /web profile <create | clear | delete> <name>",
 		);
 		expect(helpText(webProfile, "profile")).toContain(
-			"bulk — bulk removal (--confirm confirms)\n  /web profile <clear-all | prune>\n  Flags:\n    --confirm — confirm without prompting",
+			"bulk removal (--confirm confirms)\n  /web profile <clear-all | prune>\n  Flags:\n    --confirm — confirm without prompting",
 		);
 	});
 });
@@ -1844,7 +1712,6 @@ const tboxRoot = defineCommand({
 			id: "unit",
 			match: {
 				kind: "choice",
-				label: "unit",
 				options: [fixed("all"), free("group"), glyph("+", "toolset")],
 			},
 			slots: [
@@ -1899,9 +1766,9 @@ describe("fixture /tbox root merge: the three arms as one choice", () => {
 		expect(usageLine(tboxRoot, "unit")).toBe(
 			"Usage: /tbox <all | <group> | +<toolset>> [on | off]",
 		);
-		// The choice match's `label` heads the rule's block.
+		// The rule's summary heads its block.
 		expect(helpText(tboxRoot, "unit").split("\n")[0]).toBe(
-			"unit — enable or disable all toolsets, a group, or one toolset",
+			"enable or disable all toolsets, a group, or one toolset",
 		);
 	});
 
@@ -1946,7 +1813,6 @@ const kbMerge = defineCommand({
 			id: "toggle",
 			match: {
 				kind: "choice",
-				label: "toggle",
 				options: [fixed("all"), free("name")],
 			},
 			slots: [
@@ -1999,9 +1865,9 @@ describe("fixture /kb: the <name> on|off and all on|off merge", () => {
 		expect(usageLine(kbMerge, "toggle")).toBe(
 			"Usage: /kb <all | <name>> <on | off>",
 		);
-		// The choice match's `label` heads the rule's block.
+		// The rule's summary heads its block.
 		expect(helpText(kbMerge, "toggle").split("\n")[0]).toBe(
-			"toggle — toggle a KB or the whole valid set",
+			"toggle a KB or the whole valid set",
 		);
 	});
 });

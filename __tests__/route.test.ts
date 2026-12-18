@@ -8,6 +8,7 @@ import {
 	glyph,
 	helpText,
 	optionOf,
+	pointer,
 	renderRoute,
 	reservedLiterals,
 	route,
@@ -43,17 +44,19 @@ describe("route: help tiers", () => {
 		expect(r.path).toBe("");
 		// The bare block leads the page; the collapsed projection appears
 		// nowhere on a block page.
-		expect(renderRoute(web, r).startsWith("web\n  /web\n")).toBe(true);
+		expect(
+			renderRoute(web, r).startsWith("manage browser settings\n  /web\n"),
+		).toBe(true);
 	});
 
 	test("--help with a family word renders the family page, not the root", () => {
 		const r = asHelp(route(web, "cookies --help"));
 		expect(r.path).toBe("cookies");
-		expect(renderRoute(web, r).startsWith("cookies\n  /web cookies\n")).toBe(
-			true,
-		);
+		expect(
+			renderRoute(web, r).startsWith("manage stored cookies\n  /web cookies\n"),
+		).toBe(true);
 		expect(renderRoute(web, r)).toContain(
-			"remove — remove one cookie\n  /web cookies remove <name>\n  Flags:\n    --confirm — confirm without prompting",
+			"remove one cookie\n  /web cookies remove <name>\n  Flags:\n    --confirm — confirm without prompting",
 		);
 	});
 
@@ -61,7 +64,7 @@ describe("route: help tiers", () => {
 		const r = asHelp(route(web, "cookies import x --help"));
 		expect(renderRoute(web, r)).toBe(
 			[
-				"import — import cookies",
+				"import cookies",
 				"  /web cookies import [<file>]",
 				"",
 				DEFAULT_FOOTER,
@@ -76,24 +79,25 @@ describe("route: help tiers", () => {
 	test("--help on a closed verb renders its rule page", () => {
 		const r = asHelp(route(web, "on --help"));
 		expect(renderRoute(web, r)).toBe(
-			["on — turn on", "  /web on", "", DEFAULT_FOOTER].join("\n"),
+			["turn on", "  /web on", "", DEFAULT_FOOTER].join("\n"),
 		);
 	});
 
 	test("--help when no rule matches renders the deepest matched level", () => {
 		const r = asHelp(route(web, "cookies bogus --help"));
-		expect(renderRoute(web, r).startsWith("cookies\n  /web cookies\n")).toBe(
-			true,
-		);
-		expect(renderRoute(web, r)).toContain("list — list stored cookies");
+		expect(
+			renderRoute(web, r).startsWith("manage stored cookies\n  /web cookies\n"),
+		).toBe(true);
+		expect(renderRoute(web, r)).toContain("list stored cookies");
 	});
 
 	test("--help on a matched fallback renders the fallback's rule page", () => {
-		// The block heads by the first word slot's name — the subject
-		// placeholder the grammar renders.
+		// The block heads by the fallback rule's summary.
 		const r = asHelp(route(kbish, "mykb --help"));
 		expect(renderRoute(kbish, r)).toBe(
-			["name", "  /kbish <name> <on | off>", "", DEFAULT_FOOTER].join("\n"),
+			["toggle a KB", "  /kbish <name> <on | off>", "", DEFAULT_FOOTER].join(
+				"\n",
+			),
 		);
 	});
 
@@ -131,7 +135,7 @@ describe("route: bare rules", () => {
 	test("a level without a bare rule renders its family page", () => {
 		const r = asHelp(route(bareless, ""));
 		expect(r.path).toBe("");
-		expect(renderRoute(bareless, r)).toContain("on — turn on\n  /bareless on");
+		expect(renderRoute(bareless, r)).toContain("turn on\n  /bareless on");
 	});
 
 	test("flags-only input at a level with a bare rule resolves against the bare rule", () => {
@@ -234,9 +238,18 @@ describe("route: absorber-first levels", () => {
 				id: "catch",
 				match: { kind: "fallback" },
 				slots: [{ kind: "word", name: "rest" }],
+				summary: "catch all",
 			},
-			{ id: "like", match: { kind: "words", word: "like" } },
-			{ id: "home", match: { kind: "bare" } },
+			{
+				id: "like",
+				match: { kind: "words", word: "like" },
+				summary: "like something",
+			},
+			{
+				id: "home",
+				match: { kind: "bare" },
+				summary: "print fallbackfirst state",
+			},
 		],
 	});
 
@@ -335,6 +348,7 @@ describe("route: word-prefix rules", () => {
 							optional,
 						},
 					],
+					summary: "toggle with a glyph",
 				},
 			],
 		});
@@ -493,6 +507,27 @@ describe("route: glyph options at choice slots", () => {
 		const r = asRun(route(choicy, "pick on +list"));
 		expect(r.args).toEqual(["on", "+list"]);
 	});
+
+	test("a leading choice fills before the trailing word slot; a bare glyph outranks missing", () => {
+		expect(asRun(route(choicy, "pick value target")).args).toEqual([
+			"value",
+			"target",
+		]);
+		expect(asRun(route(choicy, "pick +paint target")).args).toEqual([
+			"+paint",
+			"target",
+		]);
+		for (const line of ["pick", "pick on"]) {
+			expect(asError(route(choicy, line)).reason, line).toBe("missing");
+		}
+		expect(renderRoute(choicy, asError(route(choicy, "pick on")))).toBe(
+			"Expected /choicy pick <on | <value> | +<toolset>> <name>. See: /choicy pick --help.",
+		);
+		expect(asError(route(choicy, "pick +")).reason).toBe("incomplete-glyph");
+		expect(asError(route(choicy, "pick + extra")).reason).toBe(
+			"incomplete-glyph",
+		);
+	});
 });
 
 describe("route: free options at choice slots", () => {
@@ -592,7 +627,7 @@ describe("route: the bare-input help setting", () => {
 		const r = asHelp(route(soloCmd, "solo"));
 		expect(renderRoute(soloCmd, r)).toBe(
 			[
-				"solo",
+				"run a single unit",
 				"Everything off, one unit on.",
 				"",
 				"  /solo solo <all | +<toolset>>",
@@ -736,6 +771,7 @@ describe("route: exclusive flag sets", () => {
 			{
 				id: "list",
 				match: { kind: "words", word: "list" },
+				summary: "list with exclusive filters",
 				flags: [
 					{
 						kind: "bool",
@@ -763,6 +799,7 @@ describe("route: exclusive flag sets", () => {
 			{
 				id: "all",
 				match: { kind: "words", word: "all" },
+				summary: "all members",
 				flags: [
 					{
 						kind: "set",
@@ -779,6 +816,7 @@ describe("route: exclusive flag sets", () => {
 				id: "grab",
 				match: { kind: "words", word: "grab" },
 				slots: [{ kind: "word", name: "a" }],
+				summary: "grab with switches",
 				flags: [
 					{
 						kind: "set",
@@ -864,6 +902,7 @@ describe("route: exclusive flag sets", () => {
 				{
 					id: "home",
 					match: { kind: "bare" },
+					summary: "rooted home",
 					flags: [
 						{
 							kind: "set",
@@ -878,6 +917,7 @@ describe("route: exclusive flag sets", () => {
 				{
 					id: "a",
 					match: { kind: "words", word: "a" },
+					summary: "a command",
 					flags: [
 						{
 							kind: "set",
@@ -1142,51 +1182,38 @@ describe("route: display round-trip", () => {
 	// back with `--help` routes to the same rule's help block — or to the
 	// rule's level for bare and fallback, whose selector is the absence of
 	// input and whose help is the level menu.
-	function typedOf(name: string, pointer: string): string {
-		return pointer.slice(name.length + 2); // strips the "/name " prefix
-	}
-
-	function pointerOf(message: string): string {
-		const m = /See: (\/.+?) --help/.exec(message);
-		if (m === null) throw new Error(`no pointer in: ${message}`);
-		return m[1] as string;
-	}
-
 	/** Rounds one error pointer back to its help block and asserts the
 	 * destination. */
 	function roundTrips<C extends Command>(
 		spec: C,
 		input: string,
-		pointer: string,
+		expectedPath: string,
 		help: string,
 	): void {
 		const r = asError(route(spec, input));
-		expect(pointerOf(renderRoute(spec, r))).toBe(pointer);
-		const back = asHelp(
-			route(
-				spec,
-				`${typedOf(spec.name, pointerOf(renderRoute(spec, r)))} --help`,
-			),
-		);
+		expect(r.path).toBe(expectedPath);
+		expect(renderRoute(spec, r)).toContain(pointer(spec, r.path));
+		const typed = r.address.slice(spec.name.length).trimStart();
+		const back = asHelp(route(spec, `${typed} --help`));
 		expect(renderRoute(spec, back)).toBe(help);
 	}
 
 	test("a words leaf's pointer routes back to its own block", () => {
-		roundTrips(web, "on junk", "/web on", helpText(web, "on"));
+		roundTrips(web, "on junk", "on", helpText(web, "on"));
 	});
 
 	test("a word-prefix leaf's pointer routes back to its own block", () => {
-		roundTrips(tboxish, "+", "/tboxish +", helpText(tboxish, "toolset"));
+		roundTrips(tboxish, "+", "toolset", helpText(tboxish, "toolset"));
 	});
 
 	test("a bare rule's pointer routes back to its level's help", () => {
 		// No sibling declares --nope, so this sentence keeps the pointer the
 		// enumerated one drops.
-		roundTrips(web, "cookies --nope", "/web cookies", helpText(web, "cookies"));
+		roundTrips(web, "cookies --nope", "cookies/home", helpText(web, "cookies"));
 	});
 
 	test("a fallback's pointer routes back to its level's help", () => {
-		roundTrips(kbish, "mykb on extra", "/kbish", helpText(kbish));
+		roundTrips(kbish, "mykb on extra", "toggle", helpText(kbish));
 	});
 
 	test("a handler re-rendering its own path gets the typed form", () => {

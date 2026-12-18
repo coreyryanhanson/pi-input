@@ -43,8 +43,7 @@ export function route<C extends Command>(command: C, raw: string): Route<C> {
 
 	// The traversal runs on widened `Rule` values, so both path unions are
 	// unprovable here; the cast holds because `routeLevel` only ever emits
-	// paths built by the same `joinRoute`/`SubPaths` rule ids the path
-	// derivations compute. Keep the two in sync when `SubPaths` changes.
+	// paths built by the same `joinRoute` rule ids the path derivations use.
 	return routeLevel(rootLevel(command), words, {
 		flagTokens,
 		help,

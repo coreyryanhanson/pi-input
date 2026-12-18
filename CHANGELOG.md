@@ -18,9 +18,10 @@
   keyed by leaf-rule path (`CompletionSuppliers`) and answer only free-form
   payload positions, with every emitted value the completed line so far.
 - The spec-derived renderers (`helpText`, `usageLine`, `pointer`,
-  `describeCommand`, `reservedLiterals`): every rendered string derives from the
-  typed match, not the rule id, so pointers and usage lines route back when
-  typed. Renderer and notice-route paths are type-checked (`CommandNodePaths`,
+  `describeCommand`, `reservedLiterals`): rendered addresses and grammar derive
+  from the typed match, not the rule id, so pointers and usage lines route back
+  when typed; summaries, details, notes and flag descriptions are caller-owned
+  prose. Renderer and notice-route paths are type-checked (`CommandNodePaths`,
   family paths included), so a mistyped path literal fails to compile and a
   route re-renders its own page uncast.
 - The choice-option constructors (`fixed`, `free`, `glyph`): the ergonomic

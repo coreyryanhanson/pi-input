@@ -56,7 +56,7 @@ export function flagNamesOf(flagTokens: readonly string[]): Set<string> {
  * refuses when two or more ride the line, and the offer suppresses a member
  * whose committed sibling would refuse the line. The same flag twice is no
  * conflict (the caller's committed names deduplicate). */
-export function setClash(
+function setClash(
 	entry: Extract<FlagEntry, { kind: "set" }>,
 	committed: ReadonlySet<string>,
 ): string[] {
@@ -133,9 +133,9 @@ function singleFlag(rule: Rule, name: string): Flag | undefined {
 
 /** Whether a rule keeps flag tokens routable: with no flags committed there
  * is nothing to reject, and an absent claimer — a sub level with no bare
- * rule — leaves the router's stop-here verdict `unknown-flag`, so nothing is
- * routable. The router's stop-here verdict and the completion walker share
- * this answer. */
+ * rule — leaves stop-here input `unknown-flag`, so nothing is routable.
+ * The completion walker reads this directly; `knownOnFor`'s sibling
+ * enumeration shares the same answer. */
 export function acceptsFlags(
 	rule: Rule | undefined,
 	flagTokens: readonly string[],

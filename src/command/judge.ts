@@ -2,14 +2,14 @@
  * The run-a-rule judge shared by routing and completion: the one verdict
  * both consumers read in the same order (`verdict` — positional judgment,
  * with flag rejection outranking the pending state only), the
- * reserved-word vocabulary the judge matches against (`reservedLiterals`)
- * and the exemption it applies (`reservedExempt`), and the offer test the
- * completer reads (`acceptsWord`). Flag resolution and the flag-acceptance
- * probing the unknown-flag sentence reads live in `flags.ts`; the router
- * and the completion walker read the same verdict and the same flag home,
- * so they cannot drift. It sees structure only — the raw line was already
- * split and classified by `parse.ts`; reasons are codes, and the sentences
- * live in `messages.ts`.
+ * reserved-word vocabulary it exposes (`reservedLiterals`) and the
+ * exemption it applies internally, and the offer test the completer reads
+ * (`acceptsWord`). Flag resolution and the flag-acceptance probing the
+ * unknown-flag sentence reads live in `flags.ts`; the router and the
+ * completion walker read the same verdict and the same flag home, so they
+ * cannot drift. It sees structure only — the raw line was already split and
+ * classified by `line.ts`; reasons are codes, and the sentences live in
+ * `messages.ts`.
  */
 
 import { resolveFlags } from "./flags.ts";

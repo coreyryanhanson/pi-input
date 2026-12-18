@@ -1,4 +1,3 @@
-import { completionValue } from "../src/command/emit.ts";
 import { scan, type ScanTail } from "../src/internal/parse.ts";
 import {
 	argumentCompletions,
@@ -11,7 +10,7 @@ import {
 	route,
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
-import { asError, asRun, expectRow, valuesOf } from "./helpers.ts";
+import { asError, asRun, expectRow, expectRows, valuesOf } from "./helpers.ts";
 import {
 	web,
 	tboxish,
@@ -112,20 +111,18 @@ describe("scan tail", () => {
 // nothing else reaches is quoting a candidate containing quote characters.
 // ---------------------------------------------------------------------------
 
-describe("completionValue", () => {
-	test("quote characters in the candidate are escaped", () => {
-		const assembled = completionValue(
-			"import ",
-			'say "hi"',
-			{ kind: "whitespace" },
-			false,
-		);
-		expect(assembled, "value").toEqual('import "say \\"hi\\"" ');
+describe("completion value assembly", () => {
+	test("quote characters in the candidate are escaped", async () => {
+		const complete = argumentCompletions(tailish, {
+			set: () => ['say "hi"'],
+		});
+		const assembled = (await valuesOf(complete, "set "))[0] ?? "";
+		expect(assembled, "value").toEqual('set "say \\"hi\\"" ');
 		// The committed line must tokenize to the intended arguments.
 		expect(
 			scan(assembled).tokens.map((t) => t.text),
 			"tokenized",
-		).toEqual(["import", 'say "hi"']);
+		).toEqual(["set", 'say "hi"']);
 	});
 });
 
@@ -213,9 +210,7 @@ describe("argumentCompletions: tboxish", () => {
 			["", ["list ", "+", "group ", "--help "]],
 			["l", ["list "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("the choice slot after a committed subject, and the room-full states", async () => {
@@ -232,9 +227,7 @@ describe("argumentCompletions: tboxish", () => {
 			["group g1 e", ["group g1 edit "]],
 			["group g1 junk ", ["group g1 junk --help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 });
 
@@ -259,9 +252,7 @@ describe("argumentCompletions: kbish", () => {
 			// Over-arity: dead.
 			["all on extra ", ["all on extra --help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 });
 
@@ -290,9 +281,7 @@ describe("argumentCompletions: tboxish with suppliers", () => {
 			["foo ", ["foo on ", "foo off ", "foo --help "]],
 			["+paint ", ["+paint on ", "+paint off ", "+paint --help "]],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 });
 
@@ -408,24 +397,32 @@ describe("argumentCompletions: the match choice at the contested position", () =
 	const mergy = defineCommand({
 		name: "web",
 		rules: [
-			{ id: "status", match: { kind: "words", word: "status" } },
+			{
+				id: "status",
+				match: { kind: "words", word: "status" },
+				summary: "print status",
+			},
 			{
 				id: "toggle",
 				match: {
 					kind: "choice",
-					label: "toggle",
 					options: [fixed("on"), fixed("off"), glyph("+", "toolset")],
 				},
+				summary: "toggle the toolset",
 			},
 			{
 				id: "named",
 				match: {
 					kind: "choice",
-					label: "named",
 					options: [fixed("all"), free("name")],
 				},
+				summary: "select a name",
 			},
-			{ id: "home", match: { kind: "bare" } },
+			{
+				id: "home",
+				match: { kind: "bare" },
+				summary: "print home state",
+			},
 		],
 	});
 	type Call = { partial: string; slot: CompletionSlot };
@@ -515,11 +512,13 @@ describe("argumentCompletions: absorber-first levels", () => {
 				id: "catch",
 				match: { kind: "fallback" },
 				slots: [{ kind: "word", name: "rest" }],
+				summary: "catch all",
 			},
 			{
 				id: "toolset",
 				match: { kind: "word-prefix", prefix: "+" },
 				slots: [{ kind: "word", name: "toolset" }],
+				summary: "toggle a toolset",
 			},
 		],
 	});
@@ -569,16 +568,12 @@ describe("argumentCompletions: the freeform silent region", () => {
 			// nothing goes silent past the separator.
 			["note -- ", null],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 		const bareRows: Array<[string, string[] | null]> = [
 			["note -- ", null],
 			["note -- body ", null],
 		];
-		for (const [prefix, expected] of bareRows) {
-			await expectRow(bareComplete, prefix, expected);
-		}
+		await expectRows(bareComplete, bareRows);
 	});
 
 	test("a quoted -- starts the region exactly as the router's separator does", async () => {
@@ -588,9 +583,7 @@ describe("argumentCompletions: the freeform silent region", () => {
 			['add "--"', null],
 			['add "--" ', null],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 
 	test("an uncommitted -- under the cursor keeps its flag offers", async () => {
@@ -607,8 +600,6 @@ describe("argumentCompletions: the freeform silent region", () => {
 			// A committed `--help` in the head still ends the walk.
 			["add --help ", null],
 		];
-		for (const [prefix, expected] of rows) {
-			await expectRow(complete, prefix, expected);
-		}
+		await expectRows(complete, rows);
 	});
 });

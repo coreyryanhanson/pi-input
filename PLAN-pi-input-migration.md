@@ -1,11 +1,11 @@
 # pi-input — consumer migration plan (Phases 1–5)
 
-> Self-contained execution plan for the four consumer migrations and the `0.1.0`
+> Self-contained execution plan for the four consumer migrations and the first
 > publish; it carries everything needed to run them.
 
 ## 1. Current state
 
-`pi-input` (`/root/pi-input`) is complete for `0.1.0` and exports only
+`pi-input` (`/root/pi-input`) is complete for publication and exports only
 `./command` (no root barrel, no `./parse` entry); its gates are green
 (`npm test`, `npx tsc --noEmit`, lint, format). Executable spec fixtures for
 `/api` and `/tbox defaults` live in `__tests__/fixtures.test.ts` — written from
@@ -16,7 +16,8 @@ Consumers do **not** consume a published version during these phases: each
 installs `pi-input` via a local file link to `/root/pi-input` (the
 codevelop-with-links workflow `pi-tool-masking` uses). The linked copy tracks
 every edit, so the API can still be reshaped during a migration without version
-churn. `0.1.0` is published only after all four migrations survive (Phase 5).
+churn. The first publish happens only after all four migrations survive (Phase
+5).
 
 ## 2. Rules for every phase (read before touching a consumer)
 
@@ -82,7 +83,7 @@ churn. `0.1.0` is published only after all four migrations survive (Phase 5).
     plus pi peers only, consumers add nothing for this migration — one
     exception, the type-only `@earendil-works/pi-tui` peer that completions
     wiring requires.
-11. **Scope guards.** `./ui` (pickers, `0.2.0`) stays out of scope: no `0.1.0`
+11. **Scope guards.** `./ui` (pickers, planned) stays out of scope: no published
     handler may depend on it, and consumers keep their local pickers. No
     upstream requests: pi's primitives are the floor, extended locally, never
     waited on. README tables stay manually synced (no generator).
@@ -104,9 +105,11 @@ migration adds to or leans on beyond those contracts; it does not restate the
 current shape, which would drift.
 
 - **Sketch reading note:** the sketches (§7, §8.1, §13) spell rules in the
-  shipped form — payload positions are the `slots` list and a
-  `match: { kind: "choice", … }` is the shipped match-form choice; options are
-  spelled through the exported constructors (`fixed("…")`), as the shipped types
+  shipped form — every rule declares a required one-line `summary` (its help
+  block's heading), payload positions are the `slots` list, and a
+  `match: { kind: "choice", … }` is the shipped match-form choice (it carries no
+  separate label — its block heads by the rule's `summary`); options are spelled
+  through the exported constructors (`fixed("…")`), as the shipped types
   require.
 - **Quote-stripping consequence:** the tokenizer strips matched surrounding
   quotes, so any payload a consumer's splitter keeps verbatim loses its quotes
@@ -150,13 +153,13 @@ survived all consumer migrations, not by a mechanical rule.
 
 ## 5. Phase map
 
-| Phase | Repo                            | Location                                     | Deliverable                                                                                                                                                        |
-| ----- | ------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1     | tbox (reference implementation) | `/root/masking` (`pi-tbox`)                  | one spec + handlers replace the help constants and switches; `src/reserved.ts` deleted; completions wiring                                                         |
-| 2     | host                            | `/root/pi-lean-dimension` (`pi-lean-host`)   | `/api` spec; `oauth` value flags → `=` form everywhere; `bootstrap` as a sub; completions wiring                                                                   |
-| 3     | portal                          | `/root/pi-lean-dimension` (`pi-lean-portal`) | `/web` spec with `cookies`/`profile` subs; `--confirm` as a flag; reserved names + profile regex; completions wiring                                               |
-| 4     | gnubrain                        | `/root/kb/gnubrain`                          | `/kb` spec; `dispatchKbCommand` takes tokens; `severity` → `level`; completions wiring                                                                             |
-| 5     | publish                         | `pi-input` + all consumers                   | final review of migration-reported friction (shape changes here only re-link local file links); publish `0.1.0`; consumers swap links for the exact-pinned version |
+| Phase | Repo                            | Location                                     | Deliverable                                                                                                                                                                  |
+| ----- | ------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | tbox (reference implementation) | `/root/masking` (`pi-tbox`)                  | one spec + handlers replace the help constants and switches; `src/reserved.ts` deleted; completions wiring                                                                   |
+| 2     | host                            | `/root/pi-lean-dimension` (`pi-lean-host`)   | `/api` spec; `oauth` value flags → `=` form everywhere; `bootstrap` as a sub; completions wiring                                                                             |
+| 3     | portal                          | `/root/pi-lean-dimension` (`pi-lean-portal`) | `/web` spec with `cookies`/`profile` subs; `--confirm` as a flag; reserved names + profile regex; completions wiring                                                         |
+| 4     | gnubrain                        | `/root/kb/gnubrain`                          | `/kb` spec; `dispatchKbCommand` takes tokens; `severity` → `level`; completions wiring                                                                                       |
+| 5     | publish                         | `pi-input` + all consumers                   | final review of migration-reported friction (shape changes here only re-link local file links); publish the first release; consumers swap links for the exact-pinned version |
 
 Host and portal ship in one `pi-lean-dimension` release (lockstep, §4): the code
 lands host-first in Phase 2 and portal in Phase 3, but nothing is released until
@@ -246,10 +249,12 @@ is the expected bound; a second firing is a rework signal for this plan, not
 another loop. Record the outcome (no changes needed, or the spec revision and
 its ripple through the other phases) before starting Phase 2. The record states:
 `reservedLiterals` is tree-scoped; the exclusion is enforced by the router at
-addressing and the write gate at creation; the only spec fields added are the
-three render-only ones (match-choice `label`, flag `description`, set `label`),
-landed before the snapshot; the exact-count preservation goal is dropped in
-favor of the superset assertion.
+addressing and the write gate at creation; every rule declares a required
+one-line `summary` (its help-block heading) and the render-only flag
+`description` and set `label` are declared fields (a match-choice rule carries
+no separate label — its block heads by its `summary`), all landed before the
+snapshot; the exact-count preservation goal is dropped in favor of the superset
+assertion.
 
 ## 7. Spec sketches — portal
 
@@ -273,21 +278,30 @@ echo as a declared rule:
 const web = defineCommand({
 	name: "web",
 	rules: [
-		{ id: "home", match: { kind: "bare" } }, // bare /web: live status + menu
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "manage browser settings" // bare /web: live status + menu
+		},
 		{
 			// the toggle ladder as one rule: fixed options classify by word
 			// (`optionOf`); zero-arity, so nothing follows the choice to differ
 			id: "toggle",
 			match: {
 				kind: "choice",
-				label: "toggle",
 				options: [fixed("on"), fixed("off"), fixed("learn")]
-			}
+			},
+			summary: "toggle browser state"
 		},
-		{ id: "status", match: { kind: "words", word: "status" } },
+		{
+			id: "status",
+			match: { kind: "words", word: "status" },
+			summary: "detailed status"
+		},
 		{
 			id: "install",
 			match: { kind: "words", word: "install" },
+			summary: "install a browser",
 			flags: [
 				{
 					kind: "set",
@@ -312,17 +326,20 @@ const web = defineCommand({
 		{
 			id: "profile",
 			match: { kind: "words", word: "profile" },
-			sub: profile
+			sub: profile,
+			summary: "manage browser profiles"
 		},
 		{
 			id: "cookies",
 			match: { kind: "words", word: "cookies" },
-			sub: cookies
+			sub: cookies,
+			summary: "manage stored cookies"
 		},
 		{
 			id: "unknown",
 			match: { kind: "fallback" },
-			slots: [{ kind: "word", name: "verb" }]
+			slots: [{ kind: "word", name: "verb" }],
+			summary: "handle unknown verbs"
 			// status + menu + "Unknown /web …" echo; extras are an arity error
 		}
 	]
@@ -339,11 +356,20 @@ const cookies = defineGroup({
 	// no `name` — the carrying rule's `id` is the identity; defineGroup keeps
 	// the rule ids literal, which the path derivation is computed from
 	rules: [
-		{ id: "home", match: { kind: "bare" } }, // bare /web cookies lists
-		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "list cookies" // bare /web cookies lists
+		},
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list saved cookies"
+		},
 		{
 			id: "clear",
 			match: { kind: "words", word: "clear" },
+			summary: "clear stored cookies",
 			flags: [
 				{
 					kind: "bool",
@@ -355,17 +381,20 @@ const cookies = defineGroup({
 		{
 			id: "import",
 			match: { kind: "words", word: "import" },
-			slots: [{ kind: "word", name: "file", optional: true }]
+			slots: [{ kind: "word", name: "file", optional: true }],
+			summary: "import cookies"
 		},
 		{
 			id: "export",
 			match: { kind: "words", word: "export" },
-			slots: [{ kind: "word", name: "file", optional: true }]
+			slots: [{ kind: "word", name: "file", optional: true }],
+			summary: "export cookies"
 		},
 		{
 			id: "remove",
 			match: { kind: "words", word: "remove" },
 			slots: [{ kind: "word", name: "name" }],
+			summary: "remove one cookie",
 			flags: [
 				{
 					kind: "bool",
@@ -378,6 +407,7 @@ const cookies = defineGroup({
 			id: "forget",
 			match: { kind: "words", word: "forget" },
 			slots: [{ kind: "word", name: "domain" }],
+			summary: "forget a domain",
 			flags: [
 				{
 					kind: "bool",
@@ -400,29 +430,45 @@ const profile = defineGroup({
 	// no `name` — the carrying rule's `id` is the identity; defineGroup keeps
 	// the rule ids literal, which the path derivation is computed from
 	rules: [
-		{ id: "home", match: { kind: "bare" } }, // bare /web profile lists
-		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "home",
+			match: { kind: "bare" },
+			summary: "list profiles" // bare /web profile lists
+		},
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list saved profiles"
+		},
 		{
 			// the name mutators as one rule: three fixed options sharing
 			// the <name> slot — nothing after the choice differs
 			id: "mutate",
 			match: {
 				kind: "choice",
-				label: "mutate",
 				options: [fixed("create"), fixed("clear"), fixed("delete")]
 			},
-			slots: [{ kind: "word", name: "name" }]
+			slots: [{ kind: "word", name: "name" }],
+			summary: "manage a profile"
 		},
-		{ id: "none", match: { kind: "words", word: "none" } },
-		{ id: "session", match: { kind: "words", word: "session" } },
+		{
+			id: "none",
+			match: { kind: "words", word: "none" },
+			summary: "use no profile"
+		},
+		{
+			id: "session",
+			match: { kind: "words", word: "session" },
+			summary: "use the session profile"
+		},
 		{
 			// the bulk destructors as one rule: a fixed pair + the confirm flag
 			id: "bulk",
 			match: {
 				kind: "choice",
-				label: "bulk",
 				options: [fixed("clear-all"), fixed("prune")]
 			},
+			summary: "remove profiles in bulk",
 			flags: [
 				{
 					kind: "bool",
@@ -434,7 +480,8 @@ const profile = defineGroup({
 		{
 			id: "switch",
 			match: { kind: "fallback" },
-			slots: [{ kind: "word", name: "name" }]
+			slots: [{ kind: "word", name: "name" }],
+			summary: "switch to a profile"
 		}
 	]
 });
@@ -518,9 +565,10 @@ unknown-mode fallback keeps the `Unknown bootstrap mode` arm (`:346-352`), and
 the `oauth` `words` rule declares the two required word slots
 (`<domain> <spec>`); the spec tail is free-form remainder text today
 (`api-toggle.ts:354`), so a multi-word spec survives only as one quoted token,
-which suffices for a URL. Each rule carries a rule-level help block. Bare `/api`
-is a `bare` rule rendering the short status + menu (`api-toggle.ts:546-557`) —
-distinct from the `status` verb's detailed block.
+which suffices for a URL. Each rule carries a required one-line `summary` (its
+rule-level help block heading). Bare `/api` is a `bare` rule rendering the short
+status + menu (`api-toggle.ts:546-557`) — distinct from the `status` verb's
+detailed block.
 
 ## 9. Phase 3 — portal
 
@@ -614,18 +662,17 @@ distinct from the `status` verb's detailed block.
   completions test.
 - Changelog under `Added` + `Changed`.
 
-## 11. Phase 5 — publish `0.1.0`
+## 11. Phase 5 — publish
 
 1. Confirm all four migrations landed with their gates green — the rule-12
    wiring tests included, so the supplier shape was exercised live before it
    froze.
-2. Publish `pi-input@0.1.0` (only now: every consumer migration must have
-   survived first). Confirm `npm view pi-input` still returns 404 before
-   publishing.
+2. Publish `pi-input` (only now: every consumer migration must have survived
+   first). Confirm `npm view pi-input` still returns 404 before publishing.
 3. Each consumer's release PR swaps the local file link for the exact-pinned
-   published version (`0.1.0`, no range) and re-runs its full gate set (§12).
+   published version (no range) and re-runs its full gate set (§12).
 4. Host and portal swap in one `pi-lean-dimension` release (lockstep, §4).
-5. Leave `./parse` unexported and `./ui` unstarted; `0.2.0` work resumes from
+5. Leave `./parse` unexported and `./ui` unstarted; the `./ui` work resumes from
    PLAN-pi-ui.md after this lands.
 
 ## 12. Gate summary

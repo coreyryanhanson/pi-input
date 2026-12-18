@@ -43,6 +43,22 @@ const SLOT_KEYS = {
 	choice: new Set(["kind", "options", "optional"]),
 } satisfies Record<"word" | "choice", ReadonlySet<string>>;
 
+/** The fields each choice option kind reads. */
+const OPTION_KEYS = {
+	fixed: new Set(["kind", "word"]),
+	free: new Set(["kind", "name"]),
+	glyph: new Set(["kind", "glyph", "name"]),
+} satisfies Record<ChoiceOption["kind"], ReadonlySet<string>>;
+
+/** The fields each flag kind reads. */
+const FLAG_KEYS = {
+	bool: new Set(["kind", "name", "description"]),
+	value: new Set(["kind", "name", "description"]),
+} satisfies Record<"bool" | "value", ReadonlySet<string>>;
+
+/** The fields an exclusive set entry reads. */
+const SET_KEYS = new Set(["kind", "label", "flags"]);
+
 /** The fields each rule role reads; any other declared field would be
  * silently ignored at run time. The arms are disjoint on `sub` and the bare
  * match, so the run-time key check derives the role and holds a cast-built
@@ -80,7 +96,7 @@ function ruleKeysOf(rule: Rule): {
 const MATCH_KEYS = {
 	words: new Set(["kind", "word"]),
 	"word-prefix": new Set(["kind", "prefix"]),
-	choice: new Set(["kind", "label", "options"]),
+	choice: new Set(["kind", "options"]),
 	fallback: new Set(["kind"]),
 	bare: new Set(["kind"]),
 } satisfies Record<Match["kind"], ReadonlySet<string>>;
@@ -140,11 +156,16 @@ const GRAMMAR_UNSAFE = /[\s<>[\]|]/;
  * under the command's name with the offending rule's route path. */
 export function assertSpec(command: Command): void {
 	const fail = (message: string): never => {
-		throw new Error(`pi-input/command (${command.name}): ${message}`);
+		throw new Error(`pi-input/command (${String(command.name)}): ${message}`);
 	};
 	// The name prefixes every message and every rendered pointer and usage
 	// line, so it is checked first — an invalid one would make every prefix
 	// lie.
+	if (typeof command.name !== "string") {
+		fail(
+			`the command name must be a string — the name prefixes every rendered pointer and usage line`,
+		);
+	}
 	if (command.name === "" || /[\s/]/.test(command.name)) {
 		fail(
 			`the command name "${command.name}" must be non-empty and free of "/" and whitespace — the name prefixes every rendered pointer and usage line, and a slash or space breaks them`,
@@ -178,6 +199,11 @@ function walkGroup(
 	if (deadGroupKeys.length > 0) {
 		fail(
 			`the group${path === "" ? "" : ` at "${path}"`} declares ${quotedList(deadGroupKeys)}, which no group field reads — the field would be silently ignored at run time; drop them`,
+		);
+	}
+	if (!Array.isArray(group.rules)) {
+		fail(
+			`the group${path === "" ? "" : ` at "${path}"`} does not declare a rules array — every level declares its rules as a list; declare rules: []`,
 		);
 	}
 	for (const rule of group.rules) {
@@ -489,6 +515,14 @@ function checkChoiceOptionCount(scan: RuleScan, choice: ChoiceScan): void {
 function checkChoiceOptionTexts(scan: RuleScan, choice: ChoiceScan): void {
 	const { refuse } = scan;
 	for (const option of choice.slot.options) {
+		const deadKeys = Object.keys(option).filter(
+			(key) => !OPTION_KEYS[option.kind].has(key),
+		);
+		if (deadKeys.length > 0) {
+			refuse(
+				`declares the ${option.kind} option field ${quotedList(deadKeys)}, which no option field reads — the field would be silently ignored at run time; drop them`,
+			);
+		}
 		if (option.kind === "free" && option.name === "subcommand") {
 			refuse(
 				`declares the free option name "subcommand" — the spelling is reserved: a family renders "<subcommand>" in its parent's usage line, so a declared name must not render with that spelling; rename the option`,
@@ -702,35 +736,23 @@ function oneLine(
 	refuse(`declares ${what} — ${why}, so it must be one line of visible text`);
 }
 
-/** Every heading text is one line: the summary fills the help heading's
- * right side and the match choice's label is the heading's identity — each
- * renders on a help page. */
+/** Every heading text is one line: the summary is the block's help
+ * heading, so a rule must declare one. */
 function checkHeadingTexts(scan: RuleScan): void {
 	const { rule, refuse } = scan;
-	if (rule.summary !== undefined) {
-		oneLine(
-			scan,
-			`a summary ${JSON.stringify(rule.summary)}`,
-			rule.summary,
-			"the summary fills the help heading's right side",
+	if (typeof rule.summary !== "string") {
+		refuse(
+			rule.summary === undefined
+				? `declares no summary — the summary is the block's help heading, so every rule must declare one; declare a one-line summary`
+				: `declares a non-string summary (${typeof rule.summary}) — the summary is the block's help heading, so it must be one line of visible text`,
 		);
 	}
-	if (rule.match.kind === "choice") {
-		// Checked here rather than trusted to the type: a cast-built spec
-		// suppresses the missing-property error, and the render reads `label`
-		// as the block's name without a fallback.
-		if (rule.match.label === undefined) {
-			refuse(
-				`declares a choice match without a label — the label is the rule's reader-facing heading identity on the help blocks, so the block would render without a name`,
-			);
-		}
-		oneLine(
-			scan,
-			`a match label ${JSON.stringify(rule.match.label)}`,
-			rule.match.label,
-			"the label is the rule's reader-facing heading identity on the help blocks",
-		);
-	}
+	oneLine(
+		scan,
+		`a summary ${JSON.stringify(rule.summary)}`,
+		rule.summary,
+		"the summary is the block's help heading",
+	);
 }
 
 /** The set's label heads its help section as the section's identity: one
@@ -742,6 +764,13 @@ function checkSetLabel(
 	setLabels: Set<string>,
 ): void {
 	const { refuse } = scan;
+	if (typeof label !== "string") {
+		refuse(
+			label === undefined
+				? `declares an exclusive set without a label — the label heads the set's help section as its identity, so every set must declare a one-line label`
+				: `declares an exclusive set with a non-string label (${typeof label}) — the label heads the set's help section as its identity, so it must be one line of visible text`,
+		);
+	}
 	oneLine(
 		scan,
 		`an exclusive set labelled ${JSON.stringify(label)}`,
@@ -767,6 +796,12 @@ function checkFlags(scan: RuleScan): void {
 	for (const entry of rule.flags) {
 		const members = flagsOf(entry);
 		if (entry.kind === "set") {
+			const deadKeys = Object.keys(entry).filter((key) => !SET_KEYS.has(key));
+			if (deadKeys.length > 0) {
+				refuse(
+					`declares the set field ${quotedList(deadKeys)}, which no set field reads — the field would be silently ignored at run time; drop them`,
+				);
+			}
 			if (entry.flags.length < 2) {
 				refuse(
 					`declares an exclusive set with fewer than two flags — one flag conflicts with nothing; declare it as a single entry`,
@@ -775,6 +810,14 @@ function checkFlags(scan: RuleScan): void {
 			checkSetLabel(scan, entry.label, setLabels);
 		}
 		for (const flag of members) {
+			const deadKeys = Object.keys(flag).filter(
+				(key) => !FLAG_KEYS[flag.kind].has(key),
+			);
+			if (deadKeys.length > 0) {
+				refuse(
+					`declares the ${flag.kind} flag field ${quotedList(deadKeys)}, which no flag field reads — the field would be silently ignored at run time; drop them`,
+				);
+			}
 			if (flag.name === "") {
 				refuse(
 					`declares an empty flag name — a flag token's name is everything after "--", so a token like "--=value" would resolve against this name instead of refusing as an unknown flag; name the flag`,
@@ -797,6 +840,13 @@ function checkFlags(scan: RuleScan): void {
 				);
 			}
 			const description = flag.description;
+			if (typeof description !== "string") {
+				refuse(
+					description === undefined
+						? `declares the flag "--${flag.name}" without a description — the description is the gloss the help block renders beside the flag, so every flag must declare one; declare a one-line description`
+						: `declares the flag "--${String(flag.name)}" with a non-string description (${typeof description}) — the description is the gloss the help block renders beside the flag, so it must be one line of visible text`,
+				);
+			}
 			oneLine(
 				scan,
 				`the flag "--${flag.name}" with the description ${JSON.stringify(description)}`,
@@ -819,6 +869,11 @@ function checkFreeform(scan: RuleScan): void {
 	}
 	const label = rule.freeform.label;
 	if (label !== undefined) {
+		if (typeof label !== "string") {
+			refuse(
+				`declares freeform with a non-string label (${typeof label}) — the label is the rendered grammar token ("[-- <label>]"), so it must be one line of visible text`,
+			);
+		}
 		oneLine(
 			scan,
 			`freeform with the label ${JSON.stringify(label)}`,

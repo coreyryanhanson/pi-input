@@ -1,12 +1,6 @@
-# pi-input `./ui` — picker engine and presets (target `0.2.0`)
+# pi-input `./ui` — picker engine and presets
 
-> Status: **parked.** This design is deliberately not part of the `0.1.0` plan
-> ([PLAN-pi-input-migration.md](PLAN-pi-input-migration.md)); it is not under
-> review and will not be reviewed until the `0.1.0` branch lands. The design
-> below is the draft state as of the v1 plan review; the open review findings in
-> the appendix are unresolved.
-
-## 1. The duplication (evidence, from the v1 plan census)
+## 1. The duplication (evidence)
 
 | Area           | Sites today            | Evidence                                                                                                                                     |
 | -------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -15,9 +9,9 @@
 
 ## 2. Mode ladder
 
-**Mode ladder** (the only correct test; `mode !== "tui"` conflates RPC with
-no-UI) — note that appendix item 1 disputes this framing; both views are kept
-here pending the `0.2.0` review:
+Custom components mount only in `mode === "tui"`; dialogs and notices use
+`hasUI` (tui or rpc). The two capabilities are distinct:
+`canMountCustom = mode === "tui"` and `canDialog = hasUI`.
 
 | state              | custom components | dialogs              | notify |
 | ------------------ | ----------------- | -------------------- | ------ |
@@ -37,10 +31,10 @@ pickManyFiltered(ctx, { title, rows, columns, headers, fallback, commit });
 editChecklist(ctx, { title, rows, initial, fallback, onToggle });
 ```
 
-- `pickOne` defaults to `ui.select` because the mapping is 1:1; only the
-  description column is lost. When `hasUI` is false the dialog is the no-op
-  context, so `pickOne` resolves `undefined`; a caller that must refuse should
-  check `hasUI` rather than treat `undefined` as a cancellation.
+- `pickOne` defaults to `ui.select` when rows carry labels only. When `hasUI` is
+  false the dialog is the no-op context, so `pickOne` resolves `undefined`; a
+  caller that must refuse should check `hasUI` rather than treat `undefined` as
+  a cancellation.
 - Presets take pi's context type directly (`ExtensionContext` / `ctx.ui`) and
   import its types from `@earendil-works/pi-coding-agent`: it is a Pi extension
   library, so no structural stand-in is worth maintaining.
@@ -56,7 +50,7 @@ columns + headers, fuzzy filter with selection preserved, windowing, bulk
 `Ctrl+S` + dirty), a toggle hook for `requires` cascades, notices/cues, initial
 checked set and filter.
 
-## 4. Migration sketch (carried over from v1 plan Phase 7)
+## 4. Migration sketch
 
 Migrate host `select-picker.ts`/`guide-picker.ts` first, then portal
 `cookie-picker.ts`/`browser-install.ts`, then tbox `group-editor.ts`. Keep a
@@ -66,27 +60,15 @@ cancellation, scroll indicator, non-TUI fallback.
 **Gate:** per-preset tests with a mocked `ctx.ui.custom`; manual TUI smoke for
 each migrated picker.
 
-## Appendix — open review findings (unresolved, from the v1 plan review)
+## Open design questions
 
-These were raised against the v1 plan's `./ui` section and are parked with this
-document, to be resolved when `0.2.0` design opens:
-
-1. **Mode ladder mislabels correct code as a bug.** For mounting a custom
-   component, `mode !== "tui"` is the _correct_ test (custom is TUI-only, and
-   every cited site does exactly that); dialog checks already use `hasUI`
-   (`browser-install.ts:202,431`). The honest fix is two predicates —
-   `canMountCustom = mode === "tui"`, `canDialog = hasUI` — with each preset
-   defined against both. Drop the "bug" label; keep the comma-list fallback
-   quality as the real motivation.
-2. **`pickOne` degrading to `ui.select` loses more than a description column.**
-   `ui.select` takes labels only (`types.ts:172`) — no descriptions — while
-   host's TUI path shows a description column and its non-TUI path reverse-maps
-   label→value (wrong under duplicate labels). Migrating `select-picker.ts`
-   first would be a silent TUI regression. Fix direction: use the engine
-   whenever `canMountCustom` and rows carry descriptions; map values by stable
-   id, not label; list picker behavior changes explicitly.
-3. **Admission-rule tension.** `./ui` fails the ≥3-repo _literal duplication_
-   rule — the three bespoke pickers share no code. Cheaper alternative kept on
-   file: ship a row-renderer substrate (`PickerFrame` handles window/filter/
-   scroll/mouse/prefixes) and let the three migrations derive the presets, so
-   the "four commit models" are not a required surface.
+1. **`pickOne` degrading to `ui.select` loses more than a description column.**
+   `ui.select` takes labels only (`types.ts:172`) while `select-picker.ts` shows
+   descriptions and maps label→value (wrong under duplicate labels). Use the
+   engine whenever `canMountCustom` and rows carry descriptions; map values by
+   stable id, not label; list picker behavior changes explicitly.
+2. **Admission-rule tension.** `./ui` has no ≥3-repo _literal duplication_: the
+   three bespoke pickers share no code. A cheaper alternative is a row-renderer
+   substrate (`PickerFrame` handles window/filter/scroll/mouse/prefixes) with
+   the three migrations deriving their presets, so the "four commit models" are
+   not a required surface.

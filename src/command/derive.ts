@@ -81,7 +81,7 @@ function selectorAndGrammarOf(rule: Rule): string {
 
 /** Space-joins the non-empty parts, so an absent selector or tail leaves no
  * separator behind. */
-export function joinParts(...parts: string[]): string {
+function joinParts(...parts: string[]): string {
 	return parts.filter((part) => part !== "").join(" ");
 }
 

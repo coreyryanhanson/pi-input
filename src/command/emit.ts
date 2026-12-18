@@ -71,7 +71,7 @@ export function emitCandidates(
  * a backslash — the tokenizer's own escape rule — so an assembled value
  * tokenizes back to the intended arguments.
  */
-export function completionValue(
+function completionValue(
 	prefix: string,
 	candidate: string,
 	boundary: ScanTail,

@@ -130,8 +130,14 @@ type WebNodePath = import("pi-input/command").CommandNodePaths<typeof web>;
 
 ### Match kinds
 
-A level's rules are evaluated in declaration order; first match wins. Five match
-kinds:
+A level's rules resolve by claim strength, not declaration order: own claims — a
+selector word, a prefix, or a match choice's fixed or glyph option — take their
+tokens first; an absorber (`fallback`, or a match choice carrying a free option)
+takes whatever no own claim took. Declaration order otherwise affects display
+only: usage lines and help blocks follow it (except that a level's bare block
+leads its page), and popup offers join rule by rule in declaration order (except
+that the fallback supplier's values join after every rule's offers, then flags
+and `--help`). Five match kinds:
 
 - `words` — the verb matcher: the selector word must match exactly, and the
   words after it bind to the rule's declared `slots` (below; default none).
@@ -139,11 +145,11 @@ kinds:
   stripped once and the stripped word becomes slot 0's value, so a prefix rule
   declares slot 0 as a required `word` slot, with any further slots after it. A
   token that is only the prefix is refused as an empty subject.
-- `choice` — owns the level's first token. A fixed or glyph option claims its
-  word as a selector does; a free option takes the fallback's seat, claiming
-  every first token — the level carries one free-carrying choice or one
-  `fallback`, never both, and no non-bare rule may be declared after either
-  (refused at declaration). The choice materializes as the rule's first slot:
+- `choice` — stands at the level's first token. A fixed or glyph option owns its
+  word as a selector does; a free option is the level's absorber, taking every
+  first token no own claim took — the level carries one free-carrying choice or
+  one `fallback`, never both (refused at declaration), and either occupies any
+  position among the rules. The choice materializes as the rule's first slot:
   its value lands at `args` index 0 as typed. A value no option claims leaves
   the rule unclaimed and matching continues at the level — the wrong verb is
   simply not this rule. A declared choice slot after the match closes the rule:
@@ -152,13 +158,15 @@ kinds:
   declares a required `label` beside its `options` — the reader-facing heading
   identity the rule's help block heads by (render only; routing and matching
   never read it).
-- `fallback` — matches whatever remains at its level (after at least one word);
-  declared last, it is the declared unknown-input arm — the menu-echo idiom. It
-  must declare at least one slot (a slotless fallback is refused at
-  declaration), and its slots bind positionally from the level's first token, so
-  the first slot cannot be a `choice` — that token is claim territory, and the
-  completer offers the position through the supplier map alone. Declare the
-  verbs as a match choice instead.
+- `fallback` — the level's absorber: matches whatever remains at its level
+  (after at least one word), its first token being whatever no own claim took.
+  Its position among the level's rules is unconstrained and display-only. It is
+  the declared unknown-input arm — the menu-echo idiom. It must declare at least
+  one slot (a slotless fallback is refused at declaration), and its slots bind
+  positionally from the level's first token, so the first slot cannot be a
+  `choice` — that token is claim territory, and the completer offers the
+  position through the supplier map alone. Declare the verbs as a match choice
+  instead.
 - `bare` — matches only when no words remain at its level; carries the home
   behavior (live status + menu, or a sub's list alias). Where no `bare` rule is
   declared, the menu renders instead.

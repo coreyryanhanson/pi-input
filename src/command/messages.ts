@@ -46,7 +46,8 @@ export function tooManyArgsMessage(site: Site): string {
 }
 
 /** The default sentences for the two value-shape flag failures — the plain
- * data of the failed resolution, not `matching.ts`'s full type. */
+ * data of the failed resolution, not `flags.ts`'s `DeadRefusal` (the full
+ * `Rejection` from `route.ts`). */
 export function flagValueMessage(
 	site: Site,
 	resolved: { reason: "missing-value" | "empty-value"; name: string },

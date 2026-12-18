@@ -79,26 +79,6 @@ describe("the usage line derived from the rules", () => {
 		expect(usageLine(spec, "kids")).toBe("Usage: /fam kids");
 	});
 
-	test("a rule that declares only flags contributes its selector alone", () => {
-		const spec = defineCommand({
-			name: "inst",
-			rules: [
-				{
-					id: "install",
-					match: { kind: "words", word: "install" },
-					flags: [
-						{
-							kind: "bool",
-							name: "force",
-							description: "skip the confirmation prompt",
-						},
-					],
-				},
-			],
-		});
-		expect(describeCommand(spec)).toBe("/inst install");
-	});
-
 	test("order is declaration order, and flags never enter the line", () => {
 		const spec = defineCommand({
 			name: "ord",

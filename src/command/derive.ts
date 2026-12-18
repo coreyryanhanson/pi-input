@@ -15,8 +15,9 @@ import {
 
 /** The words that select a rule at its level: the declared `word`, the
  * prefix glyph, or the level's address alone — a bare rule is selected by
- * the line stopping at its level, a fallback by no word rule claiming, and
- * a choice by its token, which renders in the grammar, not the address.
+ * the line stopping at its level, a fallback by no own claim taking its
+ * token, and a choice by its token, which renders in the grammar, not the
+ * address.
  * Rule ids are internal identity (handler keys, route paths) and need not
  * be typeable, so user-facing text derives from the match, never from the
  * id. */

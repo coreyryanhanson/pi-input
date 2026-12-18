@@ -20,6 +20,7 @@ import {
 	notish,
 	notebare,
 	choicy,
+	actuatish,
 } from "./specs.ts";
 
 // ---------------------------------------------------------------------------
@@ -156,10 +157,10 @@ describe("argumentCompletions: reserved words", () => {
 		await expectRow(complete, "", ["all ", "mine ", "--help "]);
 	});
 
-	test("a fallback supplier word an earlier sibling's prefix would claim is not offered", async () => {
+	test("a fallback supplier word a sibling's prefix owns is not offered", async () => {
 		// "+tools" is not reserved — prefixes are not vocabulary — but the
-		// +<toolset> rule claims it by first-claim routing, so offering it at
-		// the fallback's seat would advertise a line the fallback never runs.
+		// +<toolset> rule own-claims it, so offering it for the absorbed
+		// fallback would advertise a line the fallback never runs.
 		const complete = argumentCompletions(tboxish, {
 			toggle: () => ["+tools", "mine"],
 		});
@@ -399,9 +400,9 @@ describe("argumentCompletions: the per-option calls at a choice position", () =>
 });
 
 // The match choice's offers stand at the contested position beside the
-// sibling selectors' words and glyphs, and a supplied value an earlier
-// sibling's match would claim first is not offered — the popup offers
-// exactly what the router accepts.
+// sibling selectors' words and glyphs, and a supplied value a sibling's
+// match would claim is not offered — the popup offers exactly what the
+// router accepts.
 
 describe("argumentCompletions: the match choice at the contested position", () => {
 	const mergy = defineCommand({
@@ -458,13 +459,13 @@ describe("argumentCompletions: the match choice at the contested position", () =
 		await expectRow(complete, "s", ["status "]);
 	});
 
-	test("a supplied value an earlier sibling's match would claim first is not offered", async () => {
+	test("a supplied value a sibling's match would claim is not offered", async () => {
 		const complete = argumentCompletions(mergy, recording([]));
-		// The name supplier answers "status" and "on" — the earlier selector's
-		// word and the toggle choice's fixed word, both claimed before the
-		// named rule is reached — so only "kb1" offers for the free option.
-		// The empty-prefix row above already pins that union; here the partial
-		// "k" isolates the supplier's own contribution.
+		// The name supplier answers "status" and "on" — a sibling selector's
+		// word and the toggle choice's fixed word, both own-claimed at the
+		// level — so only "kb1" offers for the free option. The empty-prefix
+		// row above already pins that union; here the partial "k" isolates the
+		// supplier's own contribution.
 		await expectRow(complete, "k", ["kb1 "]);
 	});
 
@@ -499,10 +500,51 @@ describe("argumentCompletions: the match choice at the contested position", () =
 	test("the match choice routes by its own option claims", () => {
 		expect(asRun(route(mergy, "on")).args).toEqual(["on"]);
 		expect(asRun(route(mergy, "status")).path).toBe("status");
-		// The free option takes the fallback's seat: any first token no earlier
-		// rule claims fills it, as typed.
+		// The free option is the level's absorber: any first token no own claim
+		// takes fills it, as typed.
 		expect(asRun(route(mergy, "kb1")).args).toEqual(["kb1"]);
 		expect(asError(route(mergy, "on extra")).reason).toBe("arity");
+	});
+});
+
+describe("argumentCompletions: absorber-first levels", () => {
+	const fallbackPrefixFirst = defineCommand({
+		name: "fallbackfirst",
+		rules: [
+			{
+				id: "catch",
+				match: { kind: "fallback" },
+				slots: [{ kind: "word", name: "rest" }],
+			},
+			{
+				id: "toolset",
+				match: { kind: "word-prefix", prefix: "+" },
+				slots: [{ kind: "word", name: "toolset" }],
+			},
+		],
+	});
+
+	test("a value a later prefix sibling owns is not offered for an earlier absorber's free option", async () => {
+		const complete = argumentCompletions(actuatish, {
+			actuate: () => ["@tools", "kb1"],
+		});
+		await expectRow(complete, "", [
+			"all ",
+			"+",
+			"kb1 ",
+			"list ",
+			"@",
+			"--help ",
+		]);
+		expect(asRun(route(actuatish, "@tools")).path).toBe("toolset");
+	});
+
+	test("a fallback supplier value a later prefix sibling owns is not offered", async () => {
+		const complete = argumentCompletions(fallbackPrefixFirst, {
+			catch: () => ["+tools", "mine"],
+		});
+		await expectRow(complete, "", ["+", "mine ", "--help "]);
+		expect(asRun(route(fallbackPrefixFirst, "+tools")).path).toBe("toolset");
 	});
 });
 

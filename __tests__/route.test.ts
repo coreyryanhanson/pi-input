@@ -33,6 +33,7 @@ import {
 	prefixish,
 	notebare,
 	choicy,
+	actuatish,
 } from "./specs.ts";
 
 describe("route: help tiers", () => {
@@ -88,8 +89,8 @@ describe("route: help tiers", () => {
 	});
 
 	test("--help on a matched fallback renders the fallback's rule page", () => {
-		// tbox pins `mygroup --help`; the block heads by the first word slot's
-		// name — the subject placeholder the grammar renders.
+		// The block heads by the first word slot's name — the subject
+		// placeholder the grammar renders.
 		const r = asHelp(route(kbish, "mykb --help"));
 		expect(renderRoute(kbish, r)).toBe(
 			["name", "  /kbish <name> <on | off>", "", DEFAULT_FOOTER].join("\n"),
@@ -153,7 +154,7 @@ describe("route: bare rules", () => {
 	});
 });
 
-describe("route: match kinds and ordering", () => {
+describe("route: match kinds and claim strength", () => {
 	test("a closed words rule runs with no payload", () => {
 		const r = route(web, "on");
 		expect(r).toEqual({
@@ -172,12 +173,12 @@ describe("route: match kinds and ordering", () => {
 		);
 	});
 
-	test("a literal words rule declared before the fallback shadows a like-named subject", () => {
+	test("a words rule owns its selector ahead of a fallback's subject slot", () => {
 		const r = asRun(route(kbish, "all on"));
 		expect(r.args).toEqual(["on"]);
 	});
 
-	test("fallback ordering: words rules win over the terminal fallback", () => {
+	test("words rules own their selector tokens ahead of the fallback", () => {
 		const r = asRun(route(web, "profile clear x"));
 		expect(r.path).toBe("profile/clear");
 	});
@@ -225,6 +226,60 @@ describe("route: match kinds and ordering", () => {
 	});
 });
 
+describe("route: absorber-first levels", () => {
+	const fallbackFirst = defineCommand({
+		name: "fallbackfirst",
+		rules: [
+			{
+				id: "catch",
+				match: { kind: "fallback" },
+				slots: [{ kind: "word", name: "rest" }],
+			},
+			{ id: "like", match: { kind: "words", word: "like" } },
+			{ id: "home", match: { kind: "bare" } },
+		],
+	});
+
+	test("a fallback declared before a words rule routes the word to the later rule", () => {
+		const r = asRun(route(fallbackFirst, "like"));
+		expect(r.path).toBe("like");
+		expect(asRun(route(fallbackFirst, "other")).path).toBe("catch");
+	});
+
+	test("a free-carrying choice declared before literal siblings routes each token by claim strength", () => {
+		expect(asRun(route(actuatish, "list")).path).toBe("list");
+		expect(asRun(route(actuatish, "@tools")).path).toBe("toolset");
+		expect(asRun(route(actuatish, "kb1"))).toMatchObject({
+			path: "actuate",
+			args: ["kb1"],
+		});
+	});
+
+	test("a free-carrying choice's fixed and glyph options still claim their own words when it sits first", () => {
+		expect(asRun(route(actuatish, "all")).args).toEqual(["all"]);
+		expect(asRun(route(actuatish, "+tools")).args).toEqual(["+tools"]);
+	});
+
+	test("bare input after an absorber still answers through the level's bare rule", () => {
+		expect(asRun(route(fallbackFirst, ""))).toMatchObject({
+			path: "home",
+			args: [],
+		});
+	});
+
+	test("an own claim's refusal does not fall through to an earlier absorber", () => {
+		expect(asError(route(fallbackFirst, "like extra"))).toMatchObject({
+			reason: "arity",
+			path: "like",
+		});
+	});
+
+	test("help resolves through own claims and the level ahead of an earlier absorber", () => {
+		expect(asHelp(route(fallbackFirst, "--help")).path).toBe("");
+		expect(asHelp(route(fallbackFirst, "like --help")).path).toBe("like");
+	});
+});
+
 describe("route: fallback arity bound", () => {
 	test("the menu-echo fallback carries its first unmatched word", () => {
 		const r = asRun(route(web, "bogus"));
@@ -265,35 +320,8 @@ describe("route: word-prefix rules", () => {
 	});
 
 	// A word-prefix rule whose choice slot follows the stripped subject.
-	const glyphThen = defineCommand({
-		name: "glyphthen",
-		rules: [
-			{
-				id: "toggle",
-				match: { kind: "word-prefix", prefix: "+" },
-				slots: [
-					{ kind: "word", name: "kb" },
-					{
-						kind: "choice",
-						options: [fixed("on"), fixed("off")],
-						optional: true,
-					},
-				],
-			},
-		],
-	});
-
-	test("a wrong slot word after the subject is a dead enum refusal", () => {
-		const r = asError(route(glyphThen, "+paint junk"));
-		expect(r.reason).toBe("enum");
-		expect(r.form).toBe("glyphthen +<kb> [on | off]");
-		expect(renderRoute(glyphThen, r)).toBe(
-			'Expected /glyphthen +<kb> [on | off]; got "junk". See: /glyphthen + --help.',
-		);
-	});
-
-	test("an unfilled required slot after the subject is the missing refusal", () => {
-		const required = defineCommand({
+	const glyphThen = (optional: boolean) =>
+		defineCommand({
 			name: "glyphthen",
 			rules: [
 				{
@@ -304,14 +332,28 @@ describe("route: word-prefix rules", () => {
 						{
 							kind: "choice",
 							options: [fixed("on"), fixed("off")],
+							optional,
 						},
 					],
 				},
 			],
 		});
-		const r = asError(route(required, "+paint"));
+
+	test("a wrong slot word after the subject is a dead enum refusal", () => {
+		const spec = glyphThen(true);
+		const r = asError(route(spec, "+paint junk"));
+		expect(r.reason).toBe("enum");
+		expect(r.form).toBe("glyphthen +<kb> [on | off]");
+		expect(renderRoute(spec, r)).toBe(
+			'Expected /glyphthen +<kb> [on | off]; got "junk". See: /glyphthen + --help.',
+		);
+	});
+
+	test("an unfilled required slot after the subject is the missing refusal", () => {
+		const spec = glyphThen(false);
+		const r = asError(route(spec, "+paint"));
 		expect(r.reason).toBe("missing");
-		expect(renderRoute(required, r)).toBe(
+		expect(renderRoute(spec, r)).toBe(
 			"Expected /glyphthen +<kb> <on | off>. See: /glyphthen + --help.",
 		);
 	});

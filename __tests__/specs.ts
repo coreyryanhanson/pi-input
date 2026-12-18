@@ -252,8 +252,8 @@ export const tboxish = defineCommand({
 	],
 });
 
-// A kb-shaped spec: a literal words rule that must shadow a like-named
-// fallback subject, and a required choice slot behind a required word.
+// A kb-shaped spec: a words rule whose selector own-claims a token a like-named
+// fallback subject slot would absorb, and a required choice slot behind a word.
 
 export const kbish = defineCommand({
 	name: "kbish",
@@ -586,5 +586,28 @@ export const choicy = defineCommand({
 			],
 		},
 		{ id: "list", match: { kind: "words", word: "list" } },
+	],
+});
+
+// An absorber-first level: a free-carrying match choice declared before its
+// own-claimant siblings, a words literal and an unrelated word-prefix.
+
+export const actuatish = defineCommand({
+	name: "actuatish",
+	rules: [
+		{
+			id: "actuate",
+			match: {
+				kind: "choice",
+				label: "actuate",
+				options: [fixed("all"), free("group"), glyph("+", "toolset")],
+			},
+		},
+		{ id: "list", match: { kind: "words", word: "list" } },
+		{
+			id: "toolset",
+			match: { kind: "word-prefix", prefix: "@" },
+			slots: [{ kind: "word", name: "toolset" }],
+		},
 	],
 });

@@ -20,6 +20,7 @@ import {
 } from "../src/command/index.ts";
 import { sweepOffers } from "./helpers.ts";
 import {
+	actuatish,
 	bareless,
 	choicy,
 	freeish,
@@ -42,6 +43,7 @@ const SPECS: Command[] = [
 	freeish,
 	soloCmd,
 	choicy,
+	actuatish,
 ];
 
 /** A supplier vocabulary spanning four candidate shapes a spec's own need

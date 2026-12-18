@@ -1300,9 +1300,9 @@ describe("fixture /api: argument completions with suppliers", () => {
 		expect(afterFlag).toContain("oauth d --code=x read ");
 		expect(afterFlag).toContain("oauth d --code=x --code=");
 		expect(plainSlots).toEqual([
-			// The contested position-0 call carries no slot identity; the leaf
-			// call at the second slot carries the declared word slot's name.
-			{ position: 0, words: [], flags: [] },
+			// Every call carries its declared word slot's name: the contested
+			// fallback starts at slot 0 (domain), and the leaf calls sit at grant.
+			{ position: 0, words: [], flags: [], name: "domain" },
 			{ position: 1, words: ["d"], flags: [], name: "grant" },
 			{ position: 1, words: ["d"], flags: ["--code=x"], name: "grant" },
 		]);
@@ -1408,10 +1408,9 @@ describe("fixture /api: argument completions with suppliers", () => {
 			"oauth --status d --redirect-uri=",
 			"oauth --status d --help ",
 		]);
-		// Position 0 is contested (no slot identity); position 1 is the grant
-		// slot, named.
+		// Position 0 names the fallback's domain slot; position 1 names grant.
 		expect(plainSlots).toEqual([
-			{ position: 0, words: [], flags: ["--status"] },
+			{ position: 0, words: [], flags: ["--status"], name: "domain" },
 			{ position: 1, words: ["d"], flags: ["--status"], name: "grant" },
 		]);
 		// A selector whose claimer rejects the committed flags is not offered:
@@ -1551,8 +1550,8 @@ describe("argumentCompletions: the pi contract, type-pinned", () => {
 // - `/tbox focus` from pi-tbox `index.ts` (FOCUS_USAGE) — fixed words beside
 //   a free option and a glyph option in one choice slot.
 // - the `/tbox` root merge from pi-tbox `index.ts` —
-//   `<<all | <group> | +<toolset>> [on | off]>`, the free option taking the
-//   fallback's seat.
+//   `<<all | <group> | +<toolset>> [on | off]>`, the free option as the
+//   level's absorber.
 // - `/kb` from gnubrain `kbCommand.ts` — the `<name> on|off` / `all on|off`
 //   merge into `<<all | <name>> on | off>`.
 // ---------------------------------------------------------------------------
@@ -1862,7 +1861,7 @@ const tboxRoot = defineCommand({
 });
 
 describe("fixture /tbox root merge: the three arms as one choice", () => {
-	test("the free option takes the fallback's seat, the fixed and glyph options claim theirs", () => {
+	test("the free option absorbs unclaimed tokens while the fixed and glyph options own-claim theirs", () => {
 		expect(asRun(route(tboxRoot, "all")).args).toEqual(["all"]);
 		expect(asRun(route(tboxRoot, "all on")).args).toEqual(["all", "on"]);
 		expect(asRun(route(tboxRoot, "+paint off")).args).toEqual([
@@ -1888,7 +1887,7 @@ describe("fixture /tbox root merge: the three arms as one choice", () => {
 		expect(r.path).toBe("unit");
 	});
 
-	test("the rule declared before the free-carrying choice stays reachable", () => {
+	test("a sibling selector own-claims its word beside a free-carrying choice", () => {
 		expect(asRun(route(tboxRoot, "sync")).path).toBe("sync");
 	});
 
@@ -1973,8 +1972,7 @@ describe("fixture /kb: the <name> on|off and all on|off merge", () => {
 
 	test("a configured KB named like a reserved word is refused as data", () => {
 		// "read" is the tools choice's fixed word — tree-reserved — so the
-		// free name option cannot take it. The documented breaking limit: a
-		// name the consumer's data was never gated on now draws the refusal.
+		// free name option cannot take it as data.
 		const r = asError(route(kbMerge, "read on"));
 		expect(r.reason).toBe("reserved");
 		expect(asError(route(kbMerge, "on")).reason).toBe("reserved");
@@ -1991,8 +1989,8 @@ describe("fixture /kb: the <name> on|off and all on|off merge", () => {
 			toggle: (partial) =>
 				["alpha", "tools", "all"].filter((w) => w.startsWith(partial)),
 		});
-		// The supplier's "tools" and "all" drop — claimed by the earlier
-		// selector's word and the toggle choice's own fixed word.
+		// The supplier's "tools" and "all" drop — claimed by a sibling selector's
+		// word and the toggle choice's own fixed word.
 		await expectRow(complete, "", ["tools ", "all ", "alpha ", "--help "]);
 		await expectRow(complete, "all ", ["all on ", "all off ", "all --help "]);
 	});

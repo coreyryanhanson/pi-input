@@ -155,9 +155,10 @@ function runRule(
 		// `reserved` routes at the level whose vocabulary the captured word
 		// violates, `unknown-flag` gains the level's sibling knowledge, and
 		// every other reason routes at the rejecting rule's site with its
-		// `Rejection` payload riding whole. A new dead reason widens in
-		// `spec.ts` and picks up its sentence in `help.ts`; this default is
-		// its route.
+		// `Rejection` payload riding whole. A new dead reason widens
+		// `Rejection`/`ErrorDetail` in `route.ts`, gains its sentence builder
+		// in `messages.ts`, and is wired in `renderRoute` (`help.ts`); this
+		// default is its route.
 		switch (judged.reason) {
 			case "reserved":
 				return unknownInput(level, judged.reason);

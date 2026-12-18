@@ -26,7 +26,7 @@ import {
 import type { CommandPaths } from "./paths.ts";
 import {
 	bareRule,
-	claimedEarlier,
+	claimedBySibling,
 	claimerOf,
 	fallbackRule,
 	rootLevel,
@@ -39,9 +39,7 @@ import { emitCandidates, type CompletionCandidate } from "./emit.ts";
 /** What a supplier sees for the free-form slot being completed — the fields'
  * semantics at each kind of call are the root README's Suppliers section.
  * `name` and `option` are omitted, never `undefined`: a call that answers no
- * word slot or no choice option leaves the field out, and the contested
- * fallback call carries neither — no slot identity is settled while the
- * position is still contested. */
+ * word slot or no choice option leaves the field out. */
 export type CompletionSlot = {
 	position: number;
 	words: readonly string[];
@@ -127,11 +125,11 @@ export function argumentCompletions<C extends Command>(
 }
 
 /** Walks the committed words down the levels with the shared claiming
- * semantics — declaration order, the first claim wins — and returns the
- * candidates for the position the partial token would fill. The partial
- * commits nothing, so every decision here reads the committed words alone;
- * descending into a sub carries the flag tokens through, as the router
- * does. */
+ * semantics — own claims before absorption; declaration order never affects
+ * routing — and returns the candidates for the position the partial token
+ * would fill. The partial commits nothing, so every decision here reads the
+ * committed words alone; descending into a sub carries the flag tokens
+ * through, as the router does. */
 async function walkLevel(
 	level: Level,
 	words: string[],
@@ -173,7 +171,7 @@ function typingGlyph(glyph: string, partial: string): boolean {
 }
 
 /** Candidates at a contested position — the level's first word, committed
- * empty here: every selector word in declaration order, a word-prefix glyph
+ * empty here: every selector word in display order, a word-prefix glyph
  * while it is still being typed, the match choice's offers, the fallback
  * supplier's values, the bare rule's declared flags, and `--help` last. Each
  * candidate is gated by the rule that would claim it — committing it must
@@ -220,9 +218,10 @@ async function contestedCandidates(
 		}
 	}
 	const candidates: CompletionCandidate[] = [];
-	// A value offered for a later rule's option — or for the level's fallback
-	// supplier — must avoid every earlier rule's first-token claim, or the
-	// popup offers exactly what first-claim routing refuses to accept.
+	// A value offered for a choice's free option — or for the level's fallback
+	// supplier — must avoid every sibling's own first-token claim, at any
+	// position: an own claim wins the token the absorber would otherwise
+	// fill, so the popup would offer what routing refuses.
 	for (const rule of level.command.rules) {
 		if (rule.match.kind === "words") {
 			if (
@@ -247,7 +246,7 @@ async function contestedCandidates(
 				// The match choice's offers stand beside the sibling selectors':
 				// the fixed words as selector words are, the glyph as a prefix glyph
 				// is, and the free and glyph options' supplied values through the
-				// rule's supplier, filtered by the earlier claims.
+				// rule's supplier, filtered by every sibling's own claim.
 				candidates.push(
 					...(await choiceCandidates(
 						rule,
@@ -256,7 +255,7 @@ async function contestedCandidates(
 						pos,
 						walk,
 						joinRoute(level.path, rule.id),
-						(word) => !claimedEarlier(level, rule, word),
+						(word) => !claimedBySibling(level, rule, word),
 					)),
 				);
 			}
@@ -271,10 +270,10 @@ async function contestedCandidates(
 				suppliers,
 				joinRoute(level.path, fallback.id),
 				partial,
-				{ position: 0, words: [], flags: flagTokens },
+				supplierSlot(0, [], flagTokens, slotsOf(fallback)[0]),
 				(word) =>
 					acceptsWord(fallback, 0, word, reserved) &&
-					!claimedEarlier(level, fallback, word),
+					!claimedBySibling(level, fallback, word),
 			)),
 		);
 	}

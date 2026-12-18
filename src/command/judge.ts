@@ -42,8 +42,10 @@ type Judgment = Refusal | { kind: "run"; args: string[] };
 /** The reserved literals of the passed command tree: every declared `word`
  * plus every choice slot's fixed options, at every level — the root and all
  * nested `sub`s, deduplicated. A `bare` rule contributes nothing — only
- * literals the router matches against are reserved, so a literal declared
- * before a fallback shadows data of the same name. Takes the command root —
+ * literals the router matches against are reserved: a literal a sibling of
+ * this level own-claims routes to that sibling, and the rest of the
+ * tree-wide vocabulary is reserved because a spec word captured in an
+ * unprefixed slot is never handler data. Takes the command root —
  * a nested group would derive a partial vocabulary and under-refuse. The
  * router refuses a reserved word captured in a positional slot against this
  * full vocabulary; your write gate owns creation-time exclusion beyond it.

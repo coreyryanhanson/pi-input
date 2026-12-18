@@ -165,8 +165,8 @@ both sides are migrated.
 ## 6. Phase 1 — tbox (reference implementation)
 
 tbox is the richest consumer (`word-prefix`, two sub-levels, choice slots,
-`fallback` ordering, `bare` aliases). It migrates first so the spec's limits are
-discovered on one repo, not three.
+`bare` aliases). It migrates first so the spec's limits are discovered on one
+repo, not three.
 
 ### Pre-flight
 

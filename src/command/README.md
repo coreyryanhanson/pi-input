@@ -7,17 +7,17 @@ cases. Spec authoring and wiring live in the root [README](../README.md).
 
 ## Claim and refusal semantics
 
-A matched rule owns the outcome: once a rule claims the input, a later refusal
-answers there and never falls through to a sibling — a words rule that claimed
-the line but fails its payload answers at that rule; the level's fallback never
-sees the line. Only a match that does not claim the token lets matching
-continue.
+An own claim ends the level pass and owns the outcome: once a rule own-claims a
+token, a later refusal answers there and never falls through to a sibling — a
+words rule that own-claimed the line but fails its payload answers at that rule;
+the level's absorber never sees the line. An absorber's claim is held and
+released only when no own claim appears, regardless of declaration order.
 
 A fixed-only match choice never enums — the wrong verb simply is not this rule.
 The match choice's fixed words and glyphs stand at the contested position, so
-they are refused where a sibling selector word, match prefix or sibling match
-choice would claim the same token first; its help pointer names the level's
-address, as a fallback's does.
+they are refused where any sibling selector word, match prefix or match choice
+would own-claim the same token — the pair ties at declaration; its help pointer
+names the level's address, as a fallback's does.
 
 A committed word that is not a choice option dies as `enum` — no continuation
 repairs it; a choice declaring a free option never enums, since the free option
@@ -46,7 +46,7 @@ unprefixed supplier slot — a positional capture — is refused before any hand
 runs; a word-prefix rule's glyph slot, a choice slot's fixed words and
 glyph-prefixed values, and a declared freeform tail are the only spec-word
 positions payload data may occupy. `reserved` fires only where a rule claims the
-input — a level with no fallback reports `unknown-input` for a spec word, so
+input — a level with no absorber reports `unknown-input` for a spec word, so
 wording keyed on `reason` misses those lines. The router matches exactly against
 `reservedLiterals` of the command root — case-strict, the same policy as verb
 matching; a caller wanting a wider exclusion owns it in its write gate. The
@@ -89,12 +89,13 @@ position yet — the offers are: every branch selector word in declaration order
 a word-prefix glyph while it is still being typed, a match choice's offers
 beside them — its fixed words as selector words are, its glyph as a prefix glyph
 is, its options' supplied values under the choice-position timing below — and a
-supplied value an earlier sibling's match would claim first under first-claim
-routing is not offered. The level's fallback supplier's candidates join the
-branch selectors; spec vocabulary is offered first and the union dedupes
-first-occurrence-wins. In the common case the reserved filter is what keeps a
-shared word to the spec position — the selector-owned supplier word is refused
-before the union — and the dedupe only backstops exempt-slot overlaps.
+supplied value an own claim of any sibling's match would claim is not offered,
+regardless of where that sibling is declared. Each rule's offers join in
+declaration order; the level's fallback supplier's values join after every
+rule's offers; the union dedupes first-occurrence-wins. In the common case the
+reserved filter is what keeps a shared word to the spec position — the
+selector-owned supplier word is refused before the union — and the dedupe only
+backstops exempt-slot overlaps.
 
 Declared flags are offered at any flag or empty token — consumed flags
 re-offered, since re-setting a flag is accepted — but a flag another committed

@@ -6,7 +6,8 @@
  * the router cannot honor would otherwise surface as a dead rule, an
  * unreachable handler, or a crash in the help path. Which fields a rule's
  * role may declare is the `Rule` union's own contract (`spec.ts`), enforced
- * at the authoring site's compile time.
+ * at the authoring site's compile time and checked here for cast-built
+ * specs.
  *
  * `assertSpec` walks each level once, running one family per invariant
  * concern in a fixed order; the order decides which violation a
@@ -42,21 +43,38 @@ const SLOT_KEYS = {
 	choice: new Set(["kind", "options", "optional"]),
 } satisfies Record<"word" | "choice", ReadonlySet<string>>;
 
-/** The fields a rule declaration reads, across every role arm — the run-time
- * key check cannot see which role a laundered rule was meant to play, so it
- * reads the union; the role-forbidden fields stay a type error at the
- * authoring site. */
-const RULE_KEYS = new Set([
+/** The fields each rule role reads; any other declared field would be
+ * silently ignored at run time. The arms are disjoint on `sub` and the bare
+ * match, so the run-time key check derives the role and holds a cast-built
+ * rule to the same arm the type system enforces at authoring sites. */
+const SUB_KEYS = new Set(["id", "match", "summary", "sub"]);
+const BARE_KEYS = new Set([
 	"id",
 	"match",
-	"slots",
-	"bareHelp",
 	"summary",
 	"details",
 	"flags",
 	"freeform",
-	"sub",
 ]);
+const LEAF_KEYS = new Set([...BARE_KEYS, "slots", "bareHelp"]);
+
+/** Every known rule field, so an unknown misspelling stays refused even when
+ * its value is undefined. */
+const RULE_KEYS = new Set([...SUB_KEYS, ...LEAF_KEYS]);
+
+type RuleRole = "sub" | "bare" | "leaf";
+
+/** The rule's role and the fields it reads. `checkSubRule` refuses `sub` on
+ * a non-words match before this check runs, so the role discriminant is
+ * settled. */
+function ruleKeysOf(rule: Rule): {
+	role: RuleRole;
+	keys: ReadonlySet<string>;
+} {
+	if (rule.sub !== undefined) return { role: "sub", keys: SUB_KEYS };
+	if (rule.match.kind === "bare") return { role: "bare", keys: BARE_KEYS };
+	return { role: "leaf", keys: LEAF_KEYS };
+}
 
 /** The fields each match kind reads. */
 const MATCH_KEYS = {
@@ -81,15 +99,15 @@ const related = (a: string, b: string): boolean =>
 	a.startsWith(b) || b.startsWith(a);
 
 /** What one level collects across its rules: the claim surfaces the
- * sibling-claim checks read after the rule loop, and the single-tenant
+ * sibling-claim checks read after the rule loop, and the single-absorber
  * bookkeeping the loop maintains as rules are scanned. */
 type LevelScan = {
 	ids: Set<string>;
 	selectors: Map<string, string>;
 	prefixes: { prefix: string; id: string }[];
 	matchChoices: { id: string; options: readonly ChoiceOption[] }[];
-	tenantId?: string;
-	tenantKind?: "fallback" | "choice";
+	absorberId?: string;
+	absorberKind?: "fallback" | "choice";
 	bareId?: string;
 };
 
@@ -175,10 +193,10 @@ function walkGroup(
 		checkSelectorShape(scan);
 		checkRuleId(scan);
 		checkSubRule(scan);
-		checkFirstTokenTenant(scan, level);
+		checkFirstTokenAbsorber(scan, level);
 		checkBareRule(scan, level);
-		checkRuleFields(scan);
 		checkBareHelp(scan);
+		checkRuleFields(scan);
 		checkSlotFields(scan);
 		checkSlotDeclarations(scan);
 		checkChoiceSlots(scan);
@@ -208,7 +226,7 @@ function scanRuleClaims(scan: RuleScan, level: LevelScan): void {
 		const existing = level.selectors.get(rule.match.word);
 		if (existing !== undefined) {
 			refuse(
-				`declares the selector word "${rule.match.word}", which rule "${at(existing)}" already declares — routing stops at the first match, so this rule's handler would be unreachable`,
+				`declares the selector word "${rule.match.word}", which rule "${at(existing)}" already declares — both rules own-claim the same first token and tie at declaration with no resolution; rename one of them`,
 			);
 		}
 		level.selectors.set(rule.match.word, rule.id);
@@ -262,44 +280,36 @@ function checkSubRule(scan: RuleScan): void {
 	}
 }
 
-/** The level's first token is claim territory with one open-ended tenant: a
- * fallback, or the free option in a match choice. Refuses a second tenant
- * and a rule declared after the tenant it could never overtake. */
-function checkFirstTokenTenant(scan: RuleScan, level: LevelScan): void {
+/** The level's first token is claim territory with one absorber: a fallback,
+ * or the free option in a match choice. Refuses a second absorber — two
+ * absorbers tie over the level's first token with no resolution. */
+function checkFirstTokenAbsorber(scan: RuleScan, level: LevelScan): void {
 	const { rule, at, refuse } = scan;
 	if (rule.match.kind === "fallback") {
-		if (level.tenantId !== undefined) {
+		if (level.absorberId !== undefined) {
 			refuse(
-				level.tenantKind === "fallback"
-					? `is a second fallback — the first fallback ("${at(level.tenantId)}") owns all remaining input at this level`
-					: `is a second tenant of the level's first token — the free option in rule "${at(level.tenantId)}"'s match choice claims every non-empty first token, so the fallback would never claim`,
+				level.absorberKind === "fallback"
+					? `is a second fallback — two fallbacks tie over the level's first token with no resolution ("${at(level.absorberId)}" is the first); keep one`
+					: `is a fallback beside the free-carrying match choice "${at(level.absorberId)}" — a fallback and a free-carrying choice tie over the level's first token with no resolution; keep one`,
 			);
 		}
-		level.tenantId = rule.id;
-		level.tenantKind = "fallback";
+		level.absorberId = rule.id;
+		level.absorberKind = "fallback";
 	} else if (
 		rule.match.kind === "choice" &&
 		rule.match.options.some((option) => option.kind === "free")
 	) {
-		// A free option in a match choice takes the fallback's seat: it is
-		// the level's other open-ended tenant of the first token.
-		if (level.tenantId !== undefined) {
+		// A free option in a match choice is the level's other absorber of
+		// the first token.
+		if (level.absorberId !== undefined) {
 			refuse(
-				level.tenantKind === "fallback"
-					? `declares a free option in its match choice, but the fallback "${at(level.tenantId)}" already owns all remaining input at this level — the free option could never fill`
-					: `is a second tenant of the level's first token — rule "${at(level.tenantId)}"'s match choice already carries the free option that claims every non-empty first token`,
+				level.absorberKind === "fallback"
+					? `declares a free option in its match choice, but the level already has the fallback "${at(level.absorberId)}" — a fallback and a free-carrying choice tie over the level's first token with no resolution; keep one`
+					: `is a second free-carrying match choice — two free-carrying choices tie over the level's first token with no resolution ("${at(level.absorberId)}" is the first); keep one`,
 			);
 		}
-		level.tenantId = rule.id;
-		level.tenantKind = "choice";
-	} else if (rule.match.kind !== "bare" && level.tenantId !== undefined) {
-		refuse(
-			`is declared after the ${level.tenantKind === "fallback" ? "fallback" : "free-carrying match choice"} "${at(level.tenantId)}" and can never match — ${
-				level.tenantKind === "fallback"
-					? "a fallback owns all remaining input at its level"
-					: "the free option in a match choice claims every non-empty first token"
-			}`,
-		);
+		level.absorberId = rule.id;
+		level.absorberKind = "choice";
 	}
 }
 
@@ -344,10 +354,16 @@ function checkSlotName(scan: RuleScan, name: string, names: Set<string>): void {
 
 function checkRuleFields(scan: RuleScan): void {
 	const { rule, refuse } = scan;
-	const deadKeys = Object.keys(rule).filter((key) => !RULE_KEYS.has(key));
+	const { role, keys } = ruleKeysOf(rule);
+	const deadKeys = Object.entries(rule)
+		.filter(
+			([key, value]) =>
+				!RULE_KEYS.has(key) || (value !== undefined && !keys.has(key)),
+		)
+		.map(([key]) => key);
 	if (deadKeys.length > 0) {
 		refuse(
-			`declares the rule field ${quotedList(deadKeys)}, which no rule field reads — the field would be silently ignored at run time; drop them`,
+			`declares the rule field ${quotedList(deadKeys)}, which no ${role} rule field reads — the field would be silently ignored at run time; drop them`,
 		);
 	}
 	const deadMatchKeys = Object.keys(rule.match).filter(
@@ -641,7 +657,7 @@ function checkFirstSlotShape(scan: RuleScan): void {
 	const { rule, slots, refuse } = scan;
 	if (rule.match.kind === "fallback" && slots[0]?.kind === "choice") {
 		refuse(
-			`is a fallback whose first slot is a choice — the level's first token is claim territory (a sibling prefix or selector takes it first) and the completer offers that position through the supplier map alone, which a choice slot never fills, so the options would be invisible in the popup at best; declare the verbs as words rules instead`,
+			`is a fallback whose first slot is a choice — a fallback's choice slot at the level's first token is never offered — the completer offers that position through the supplier map alone, which a choice slot never fills, so the options would be invisible in the popup; declare the verbs as words rules instead`,
 		);
 	}
 	if (rule.match.kind === "word-prefix") {
@@ -813,10 +829,11 @@ function checkFreeform(scan: RuleScan): void {
 }
 
 /** The sibling-claim checks over everything the level collected: contested
- * first tokens between selectors, prefixes and match choices, where
- * declaration order decides the winner and the loser could never fill or
- * be offered. Each check runs in turn — the order decides which contested
- * pair a multiply-contested level reports first. */
+ * first tokens between selectors, prefixes and match choices; the contested
+ * pairs own-claim the same token and tie at declaration with no resolution,
+ * so the loser could never fill or be offered. Each check runs in turn — the
+ * order decides which contested pair a multiply-contested level reports
+ * first. */
 function checkSiblingClaims(
 	level: LevelScan,
 	at: (id: string) => string,
@@ -828,11 +845,11 @@ function checkSiblingClaims(
 	checkMatchChoiceAgainstMatchChoice(level, at, fail);
 }
 
-/** A selector word that starts with a sibling prefix is contested: routing
- * hands every token beginning with the prefix to the prefix rule, and the
- * completer offers the prefix rule's slot before the selector can be typed,
- * so the selector ends up unreachable in the router or unoffered in the
- * popup no matter which rule is declared first. */
+/** A selector word that starts with a sibling prefix is contested: the
+ * prefix owns every token beginning with it and the completer offers the
+ * prefix rule's slot before the selector can be typed, so the selector is
+ * unoffered in the popup — and both rules own-claim the token, so the pair
+ * ties at declaration. */
 function checkSelectorAgainstPrefix(
 	level: LevelScan,
 	at: (id: string) => string,
@@ -842,16 +859,16 @@ function checkSelectorAgainstPrefix(
 		for (const [word, selectorId] of level.selectors) {
 			if (!word.startsWith(prefix)) continue;
 			fail(
-				`rule "${at(selectorId)}" declares the selector word "${word}", which starts with the prefix "${prefix}" of rule "${at(id)}" — the completer offers the prefix rule's slot before the selector can be typed, and a prefix rule declared first also takes the selector's token in the router, so the selector is unaddressable; rename one of them`,
+				`rule "${at(selectorId)}" declares the selector word "${word}", which starts with the prefix "${prefix}" of rule "${at(id)}" — both rules own-claim the selector's token and tie at declaration with no resolution, and the completer offers the prefix rule's slot before the selector can be typed, so the selector is unaddressable; rename one of them`,
 			);
 		}
 	}
 }
 
 /** Sibling prefixes that overlap (one starts with the other, or they are
- * equal) are contested: routing stops at the first match in declaration
- * order, so the tokens both prefixes share all go to the rule declared
- * first, and the other rule never claims them. */
+ * equal) are contested: both own-claim every token they share, so the pair
+ * ties at declaration with no resolution and the shared tokens go to
+ * neither. */
 function checkPrefixAgainstPrefix(
 	level: LevelScan,
 	at: (id: string) => string,
@@ -861,14 +878,14 @@ function checkPrefixAgainstPrefix(
 		for (const { prefix: sibling, id: siblingId } of level.prefixes) {
 			if (id === siblingId || !sibling.startsWith(prefix)) continue;
 			fail(
-				`rule "${at(id)}" declares the prefix "${prefix}" and rule "${at(siblingId)}" declares the prefix "${sibling}", which starts with it — routing stops at the first match in declaration order, so the tokens both prefixes share all go to the rule declared first and the other rule never claims them; rename one of them`,
+				`rule "${at(id)}" declares the prefix "${prefix}" and rule "${at(siblingId)}" declares the prefix "${sibling}", which starts with it — the tokens both prefixes share go to neither: both rules own-claim them and the pair ties at declaration with no resolution; rename one of them`,
 			);
 		}
 	}
 }
 
 /** A match choice stands at the level's first token, the contested position
- * sibling selectors, prefixes and match choices claim first — so a shared
+ * that sibling selectors, prefixes and match choices own-claim — so a shared
  * token leaves one option that could never fill, refused as a selector
  * word beginning with a sibling prefix is. The checks read only the match
  * form: a choice declared as a slot stands at a payload position those
@@ -891,7 +908,7 @@ function checkMatchChoiceAgainstSiblings(
 				for (const { prefix, id } of level.prefixes) {
 					if (!option.word.startsWith(prefix)) continue;
 					fail(
-						`rule "${at(choice.id)}" declares the fixed word "${option.word}", which begins with the prefix "${prefix}" of rule "${at(id)}" — the prefix claims every token beginning with it, so the fixed word could never fill; rename one of them`,
+						`rule "${at(choice.id)}" declares the fixed word "${option.word}", which begins with the prefix "${prefix}" of rule "${at(id)}" — both rules own-claim every matching token and tie at declaration with no resolution, so the fixed word could never fill; rename one of them`,
 					);
 				}
 			}
@@ -907,7 +924,7 @@ function checkMatchChoiceAgainstSiblings(
 				for (const [word, selectorId] of level.selectors) {
 					if (!word.startsWith(option.glyph)) continue;
 					fail(
-						`rule "${at(choice.id)}" declares the glyph "${option.glyph}", which the selector word "${word}" of rule "${at(selectorId)}" begins with — the token both claims goes to whichever is declared first, so one could never fill; rename one of them`,
+						`rule "${at(choice.id)}" declares the glyph "${option.glyph}", which the selector word "${word}" of rule "${at(selectorId)}" begins with — both rules own-claim the token and tie at declaration with no resolution, so one could never fill; rename one of them`,
 					);
 				}
 			}
@@ -940,7 +957,7 @@ function checkMatchChoiceAgainstMatchChoice(
 					}
 					// A glyph takes part in any prefix relation with the sibling
 					// choice's fixed words and glyphs; two free options are already
-					// refused by the single-tenant check.
+					// refused by the single-absorber check.
 					const glyph = option.kind === "glyph" ? option.glyph : undefined;
 					const siblingGlyph =
 						sibling.kind === "glyph" ? sibling.glyph : undefined;

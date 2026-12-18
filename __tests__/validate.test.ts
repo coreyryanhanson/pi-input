@@ -79,7 +79,7 @@ describe("defineCommand spec validation", () => {
 	test("a duplicate selector word throws", () => {
 		badSpec(
 			[words({ id: "first" }), words({ id: "second" })],
-			/already declares/,
+			/same first token and tie at declaration/,
 		);
 	});
 
@@ -94,8 +94,8 @@ describe("defineCommand spec validation", () => {
 			],
 			/unaddressable/,
 		);
-		// Declaration order does not rescue it: the words rule first loses the
-		// popup to the prefix slot, the prefix rule first loses the router.
+		// The reversed declaration throws too — both rules own-claim the token
+		// and tie at declaration.
 		badSpec(
 			[
 				{ id: "plus", match: { kind: "words", word: "+custom" } },
@@ -120,7 +120,7 @@ describe("defineCommand spec validation", () => {
 					slots: [{ kind: "word", name: "subject" }],
 				}),
 			],
-			/never claims them/,
+			/ties at declaration/,
 		);
 		// The reversed declaration is contested too: the shorter prefix
 		// claims everything the longer one would.
@@ -135,7 +135,7 @@ describe("defineCommand spec validation", () => {
 					slots: [{ kind: "word", name: "subject" }],
 				}),
 			],
-			/never claims them/,
+			/ties at declaration/,
 		);
 	});
 
@@ -249,7 +249,7 @@ describe("defineCommand spec validation", () => {
 			],
 		};
 		expect(() => defineCommand(typoFreeform as Command)).toThrow(
-			/declares the rule field "freeForm", which no rule field reads/,
+			/declares the rule field "freeForm", which no leaf rule field reads/,
 		);
 		const typoMatchField = {
 			name: "bad",
@@ -268,6 +268,31 @@ describe("defineCommand spec validation", () => {
 		expect(() => defineCommand(typoMatchField as Command)).toThrow(
 			/declares the choice match field "bareHelp", which no match field reads/,
 		);
+	});
+
+	test("a role-forbidden field on a cast-built rule throws", () => {
+		badSpec(
+			[bare({ slots: [{ kind: "word", name: "x" }] })],
+			/declares the rule field "slots", which no bare rule field reads/,
+		);
+		badSpec(
+			[words({ sub: { rules: [] }, slots: [] })],
+			/declares the rule field "slots", which no sub rule field reads/,
+		);
+		badSpec(
+			[words({ sub: { rules: [] }, freeform: {} })],
+			/declares the rule field "freeform", which no sub rule field reads/,
+		);
+	});
+
+	test("a role-forbidden field left explicitly undefined declares cleanly", () => {
+		const subWithUndefined = {
+			id: "fam",
+			match: { kind: "words", word: "fam" },
+			sub: { rules: [] },
+			slots: undefined,
+		};
+		goodSpec([subWithUndefined as unknown as BadRule]);
 	});
 
 	test("a `--`-prefixed selector throws", () => {
@@ -310,12 +335,10 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("a second fallback throws", () => {
-		badSpec([fallback(), fallback({ id: "fb2" })], /second fallback/);
-	});
-
-	test("a non-bare rule declared after a fallback throws, while a bare rule after a fallback stays reachable", () => {
-		badSpec([fallback(), words({ id: "late" })], /can never match/);
-		goodSpec([fallback(), bare()]);
+		badSpec(
+			[fallback(), fallback({ id: "fb2" })],
+			/two fallbacks tie over the level's first token/,
+		);
 	});
 
 	test("a second bare rule throws", () => {
@@ -323,7 +346,7 @@ describe("defineCommand spec validation", () => {
 	});
 
 	// The match form's choice: the level's first token has one open-ended
-	// tenant, and a shared first-token token leaves one option that could
+	// absorber, and a shared first-token token leaves one option that could
 	// never fill — refused as a second fallback or a contested selector is.
 	const matchChoice = (
 		options: Extract<Match, { kind: "choice" }>["options"],
@@ -340,28 +363,31 @@ describe("defineCommand spec validation", () => {
 				matchChoice([fixed("on"), free("name")]),
 				matchChoice([fixed("off"), free("name")], { id: "pick2" }),
 			],
-			/second tenant of the level's first token/,
+			/two free-carrying choices tie over the level's first token/,
 		);
 	});
 
 	test("a fallback and a free-carrying match choice refuse each other in either declaration order", () => {
 		badSpec(
 			[fallback(), matchChoice([fixed("on"), free("name")])],
-			/already owns all remaining input/,
+			/a fallback and a free-carrying choice tie over the level's first token/,
 		);
 		badSpec(
 			[matchChoice([fixed("on"), free("name")]), fallback()],
-			/second tenant of the level's first token/,
+			/a fallback and a free-carrying choice tie over the level's first token/,
 		);
 	});
 
-	test("a non-bare rule after a free-carrying match choice throws, while a bare rule stays reachable", () => {
-		badSpec(
-			[matchChoice([fixed("on"), free("name")]), words({ id: "late" })],
-			/free-carrying match choice/,
-		);
-		goodSpec([matchChoice([fixed("on"), free("name")]), bare()]);
-	});
+	test.each<[string, BadRule]>([
+		["fallback", fallback()],
+		["free-carrying match choice", matchChoice([fixed("on"), free("name")])],
+	])(
+		"a non-bare rule declared after a %s declares cleanly, as does a bare rule after it",
+		(_, absorber) => {
+			goodSpec([absorber, words({ id: "late" })]);
+			goodSpec([absorber, bare()]);
+		},
+	);
 
 	test("a match-choice fixed word equal to a sibling selector word throws", () => {
 		badSpec(
@@ -403,7 +429,7 @@ describe("defineCommand spec validation", () => {
 					id: "pick",
 				}),
 			],
-			/the selector word "status" of rule "sel" begins with/,
+			/the selector word "status" of rule "sel" begins with.*tie at declaration/,
 		);
 	});
 

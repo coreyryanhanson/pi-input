@@ -7,8 +7,7 @@ direction.
 Scope is settled. The package ships `./command`, with the tokenizer shared
 internally from `src/internal/parse.ts` (no exports-map entry); `./ui` (picker
 engine and presets) is parked pending re-admission. The contracts are
-`README.md`'s; the migration plan lives in
-[PLAN-pi-input-migration.md](PLAN-pi-input-migration.md).
+`README.md`'s.
 
 The package's seam is **user input**: everything that turns what the user typed
 or selected into structured data a handler can act on — tokenizing, dispatch,

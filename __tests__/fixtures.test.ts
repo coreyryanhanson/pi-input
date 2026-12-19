@@ -6,8 +6,8 @@
  *
  * - `/api` sketch from pi-lean-host `core/api-toggle.ts`,
  *   `core/secrets-command.ts`, `core/verify-command.ts`,
- *   `core/delete-command.ts` and `core/oauth-command.ts`, plus the migration
- *   plan's family shapes. The `--code`/`--redirect-uri` names the plain arm
+ *   `core/delete-command.ts` and `core/oauth-command.ts`. The
+ *   `--code`/`--redirect-uri` names the plain arm
  *   and `init` share are the stress case for per-rule flag resolution.
  * - `/web` sketch from pi-lean-portal (the toggle ladder, `profile`).
  * - `/kb` sketch from gnubrain (the merged toggle arms).
@@ -1041,8 +1041,8 @@ describe("argumentCompletions: the pi contract, type-pinned", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Migration sketches: the choice declared as the match. Sources are the PLAN
-// sketches plus the pre-migration consumers:
+// Migration sketches: the choice declared as the match. Sources are the
+// pre-migration consumers:
 //
 // - `/web` sketch from pi-lean-portal `browser-toggle.ts` — the
 //   `<on | off | learn>` toggle ladder, every option a fixed word, the choice

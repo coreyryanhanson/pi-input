@@ -518,7 +518,12 @@ function appendFlagsAndHelp(
 	partial: string,
 ): void {
 	for (const candidate of flagCandidates(flags, flagNamesOf(flagTokens))) {
-		if (candidate.word.startsWith(partial)) candidates.push(candidate);
+		if (
+			candidate.word.startsWith(partial) &&
+			!(candidate.openEnded === true && candidate.word === partial)
+		) {
+			candidates.push(candidate);
+		}
 	}
 	candidates.push(...helpOnly(partial));
 }

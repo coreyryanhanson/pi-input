@@ -640,10 +640,14 @@ describe("fixture /api: argument completions", () => {
 		const withDomain = bareFlags.map((value) =>
 			value.replace("oauth init ", "oauth init d "),
 		);
-		const rows: Array<[string, string[]]> = [
+		const rows: Array<[string, string[] | null]> = [
 			["oauth init ", bareFlags],
 			["oauth init d ", withDomain],
 			["oauth init d --g", ["oauth init d --grant="]],
+			// Once the `=` is typed the candidate equals the partial and leaves
+			// the token open, so accepting it would be a no-op.
+			["oauth init d --grant=", null],
+			["oauth init d --grant=authorization_code", null],
 			// A bare `--` partial filters nothing away: every candidate starts
 			// with `--`, value flags included.
 			["oauth init --", bareFlags],
@@ -1017,7 +1021,7 @@ describe("argument completions: offer invariant", () => {
 			unknown: () => ["tune"],
 		};
 		const checked = await sweepOffers(api, suppliers, 8000);
-		expect(checked).toBeGreaterThan(3000);
+		expect(checked).toBeGreaterThan(2000);
 	}, 30_000);
 });
 

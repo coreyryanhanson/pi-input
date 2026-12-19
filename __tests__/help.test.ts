@@ -2,11 +2,9 @@ import {
 	DEFAULT_FOOTER,
 	DEFAULT_TAIL,
 	defineCommand,
-	describeCommand,
 	helpText,
 	pointer,
 	route,
-	usageLine,
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
 import { asError } from "./helpers.ts";
@@ -86,14 +84,7 @@ describe("help renderers", () => {
 		);
 	});
 
-	test("leaf and family pages head with the summary alone", () => {
-		expect(helpText(web, "on").split("\n")[0]).toBe("turn on");
-		expect(helpText(web, "cookies").split("\n")[0]).toBe(
-			"manage stored cookies",
-		);
-	});
-
-	test("a choice match without a label declares and renders normally", () => {
+	test("a choice match heads its block by its summary", () => {
 		expect(helpText(actuatish)).toBe(
 			[
 				"actuate a group or toolset",
@@ -108,19 +99,6 @@ describe("help renderers", () => {
 				DEFAULT_FOOTER,
 			].join("\n"),
 		);
-	});
-
-	test("usageLine renders a family's usage", () => {
-		expect(usageLine(web, "cookies")).toBe(
-			"Usage: /web cookies list | clear | import [<file>] | export [<file>] | remove <name> | forget <domain>",
-		);
-	});
-
-	test("usageLine renders a leaf rule's args grammar", () => {
-		expect(usageLine(web, "cookies/remove")).toBe(
-			"Usage: /web cookies remove <name>",
-		);
-		expect(usageLine(web, "on")).toBe("Usage: /web on");
 	});
 
 	test("helpText renders the family page: the bare block leads, blocks, notes, footer", () => {
@@ -186,21 +164,14 @@ describe("help renderers", () => {
 		);
 	});
 
-	test("renderers reject malformed paths", () => {
+	test("pointer rejects malformed paths", () => {
 		// The paths are type-checked (`CommandNodePaths`); resolve's throw stays
 		// as the runtime guard for dynamically built strings, exercised here.
-		// @ts-expect-error — "bogus" is not a rule path of web
-		expect(() => usageLine(web, "bogus")).toThrow();
-		// @ts-expect-error — not a path under cookies
-		expect(() => usageLine(web, "cookies/bogus")).toThrow();
-		// @ts-expect-error — continues past a leaf rule
-		expect(() => usageLine(web, "cookies/remove/extra")).toThrow();
 		// @ts-expect-error — "bogus" is not a rule path of web
 		expect(() => pointer(web, "bogus")).toThrow();
 	});
 
 	test("a freeform tail renders the declared suffix", () => {
-		expect(usageLine(notebare, "note")).toBe("Usage: /notebare [-- <message>]");
 		// The bare rule's own page: its summary heads it, the tail rides
 		// the form line, the Free text line beneath, the footer closing as on
 		// every page.
@@ -216,9 +187,6 @@ describe("help renderers", () => {
 	});
 
 	test("a bare rule beside a tail-carrying words rule: the bare form stated only by its block", () => {
-		// The collapsed line opens with the address and carries only the words
-		// rule's tail token — no entry for the bare rule's address.
-		expect(describeCommand(duotail)).toBe("/duotail add [-- <message>]");
 		// The bare block leads the page and states the bare form; the words
 		// rule's block carries its tail.
 		expect(helpText(duotail)).toBe(

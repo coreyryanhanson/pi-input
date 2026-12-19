@@ -36,7 +36,7 @@ export interface HandlerInput<Path = string> {
  * rides them onto the error route, so a payload change widens here alone. */
 export type Rejection =
 	| { reason: "incomplete-glyph" | "arity" | "reserved" }
-	| { reason: "enum"; slot: string }
+	| { reason: "enum"; word: string }
 	| { reason: "missing-value" | "empty-value"; name: string }
 	| { reason: "unknown-flag"; token: string }
 	| { reason: "exclusive"; names: readonly [string, string, ...string[]] };
@@ -116,8 +116,8 @@ export type Handler<Ctx, Path = string> = (
 ) => Promise<void>;
 
 /** Handlers bound by path, so the dispatch site's `handlers[route.path]` stays
- * a total lookup with no `undefined` branch under `noUncheckedIndexedAccess`. */
-export type Handlers<C extends Command, Ctx> = Record<
-	CommandPaths<C>,
-	Handler<Ctx, CommandPaths<C>>
->;
+ * a total lookup with no `undefined` branch under `noUncheckedIndexedAccess`,
+ * and each handler's input is typed with its own leaf path. */
+export type Handlers<C extends Command, Ctx> = {
+	[K in CommandPaths<C>]: Handler<Ctx, K>;
+};

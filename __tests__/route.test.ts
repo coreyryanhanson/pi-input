@@ -1,5 +1,4 @@
 import {
-	argumentCompletions,
 	type Command,
 	DEFAULT_FOOTER,
 	defineCommand,
@@ -12,9 +11,10 @@ import {
 	renderRoute,
 	reservedLiterals,
 	route,
+	usageLine,
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
-import { asError, asHelp, asRun, expectRow } from "./helpers.ts";
+import { asError, asHelp, asRun } from "./helpers.ts";
 import {
 	web,
 	tboxish,
@@ -35,6 +35,7 @@ import {
 	notebare,
 	choicy,
 	actuatish,
+	excl,
 } from "./specs.ts";
 
 describe("route: help tiers", () => {
@@ -488,19 +489,6 @@ describe("route: glyph options at choice slots", () => {
 		);
 	});
 
-	test("a supplier-less glyph option offers the bare glyph only at the empty partial", async () => {
-		const complete = argumentCompletions(glyphish);
-		// The bare glyph is the discovery half: with no supplier wired, the
-		// empty partial's strict-prefix row is the only advertisement of the
-		// form — the user types the rest blind. The glyph ends mid-token: no
-		// trailing space, the caret stays inside the word being typed.
-		await expectRow(complete, "solo ", ["solo all ", "solo +", "solo --help "]);
-		// The glyph is complete and no supplier answers it: the bare row has
-		// yielded and nothing replaces it — the popup closes.
-		await expectRow(complete, "solo +", null);
-		await expectRow(complete, "solo a", ["solo all "]);
-	});
-
 	test("a glyph option's supplied reserved word routes behind its glyph", () => {
 		// "+list" classifies as the glyph option — grammar, exempt from the
 		// reserved-word refusal the bare "list" data value draws.
@@ -570,15 +558,6 @@ describe("route: free options at choice slots", () => {
 		// an absence — the free option fills it like any other value.
 		const r = asRun(route(freeish, 'solo ""'));
 		expect(r.args).toEqual([""]);
-	});
-
-	test("the completer offers the fixed words and the bare glyph, never the reserved data", async () => {
-		const complete = argumentCompletions(freeish);
-		await expectRow(complete, "solo ", ["solo all ", "solo --help "]);
-		// A reserved word only the free option would fill is not offered —
-		// the offer test and the refusal read one value-aware predicate. No
-		// supplier is wired, so the free option offers nothing at all here.
-		await expectRow(complete, "solo list", null);
 	});
 });
 
@@ -691,11 +670,6 @@ describe("route: the required prefix and the static choice index", () => {
 		expect(r.reason).toBe("reserved");
 	});
 
-	test("the completer offers --help alone for the reserved word slot", async () => {
-		const complete = argumentCompletions(tailish);
-		await expectRow(complete, "set on ", ["set on --help "]);
-	});
-
 	test("an earlier reserved word stays refused once the slot word lands", () => {
 		const r = asError(route(tailish, "set off on"));
 		expect(r.reason).toBe("reserved");
@@ -765,80 +739,6 @@ describe("route: value flags and the = grammar", () => {
 });
 
 describe("route: exclusive flag sets", () => {
-	const excl = defineCommand({
-		name: "excl",
-		rules: [
-			{
-				id: "list",
-				match: { kind: "words", word: "list" },
-				summary: "list with exclusive filters",
-				flags: [
-					{
-						kind: "bool",
-						name: "flat",
-						description: "render one line per tool",
-					},
-					{
-						kind: "set",
-						label: "Filters",
-						flags: [
-							{
-								kind: "bool",
-								name: "active",
-								description: "list active tools only",
-							},
-							{
-								kind: "bool",
-								name: "inactive",
-								description: "list inactive tools only",
-							},
-						],
-					},
-				],
-			},
-			{
-				id: "all",
-				match: { kind: "words", word: "all" },
-				summary: "all members",
-				flags: [
-					{
-						kind: "set",
-						label: "Members",
-						flags: [
-							{ kind: "bool", name: "one", description: "the first member" },
-							{ kind: "bool", name: "two", description: "the second member" },
-							{ kind: "bool", name: "three", description: "the third member" },
-						],
-					},
-				],
-			},
-			{
-				id: "grab",
-				match: { kind: "words", word: "grab" },
-				slots: [{ kind: "word", name: "a" }],
-				summary: "grab with switches",
-				flags: [
-					{
-						kind: "set",
-						label: "Switches",
-						flags: [
-							{
-								kind: "bool",
-								name: "force",
-								description: "skip the confirmation prompt",
-							},
-							{
-								kind: "value",
-								name: "code",
-								description: "the authorization code",
-							},
-						],
-					},
-				],
-			},
-		],
-	});
-
 	test("the same flag twice is not a conflict", () => {
 		const r = asRun(route(excl, "list --active --active"));
 		expect(r.flags).toEqual(new Map([["active", true]]));
@@ -876,68 +776,6 @@ describe("route: exclusive flag sets", () => {
 		expect(asError(route(excl, "grab x y --force --code=y")).reason).toBe(
 			"arity",
 		);
-	});
-
-	test("the popup never offers a flag another committed member of its set would make refused", async () => {
-		const complete = argumentCompletions(excl);
-		await expectRow(complete, "list --", [
-			"list --flat ",
-			"list --active ",
-			"list --inactive ",
-			"list --help ",
-		]);
-		await expectRow(complete, "list --active --", [
-			"list --active --flat ",
-			"list --active --active ",
-			"list --active --help ",
-		]);
-		// Mid-word: the suppressed member leaves nothing starting with "--i".
-		await expectRow(complete, "list --active --i", null);
-	});
-
-	test("at a contested position the suppression judges per candidate against the rule that candidate would run", async () => {
-		const rooted = defineCommand({
-			name: "rooted",
-			rules: [
-				{
-					id: "home",
-					match: { kind: "bare" },
-					summary: "rooted home",
-					flags: [
-						{
-							kind: "set",
-							label: "Members",
-							flags: [
-								{ kind: "bool", name: "one", description: "the first member" },
-								{ kind: "bool", name: "two", description: "the second member" },
-							],
-						},
-					],
-				},
-				{
-					id: "a",
-					match: { kind: "words", word: "a" },
-					summary: "a command",
-					flags: [
-						{
-							kind: "set",
-							label: "Members",
-							flags: [
-								{ kind: "bool", name: "one", description: "the first member" },
-								{ kind: "bool", name: "two", description: "the second member" },
-							],
-						},
-					],
-				},
-			],
-		});
-		const complete = argumentCompletions(rooted);
-		await expectRow(complete, "--", ["--one ", "--two ", "--help "]);
-		await expectRow(complete, "--one --", ["--one --one ", "--one --help "]);
-		// The set declared only on the leaf suppresses nothing at the contested
-		// position — but a word candidate is offered only where its claiming
-		// rule accepts the committed flags, and "a"'s set is fully committed.
-		await expectRow(complete, "--one --two ", ["--one --two --help "]);
 	});
 });
 
@@ -1048,6 +886,11 @@ describe("route: freeform tail", () => {
 		);
 	});
 
+	test("a quote ending the line recovers its text as payload words", () => {
+		const r = asError(route(notish, 'add "--'));
+		expect(r.reason).toBe("arity");
+	});
+
 	test("only the first -- is the separator; a second one is data", () => {
 		const r = asRun(route(notish, "add -- a -- b"));
 		expect(r.text).toBe("a -- b");
@@ -1146,7 +989,7 @@ describe("route: freeform tail", () => {
 
 		const enumDead = asError(route(kbish, "all bogus"));
 		if (enumDead.reason !== "enum") throw new Error("reason");
-		expect(enumDead.slot).toBe("bogus");
+		expect(enumDead.word).toBe("bogus");
 	});
 
 	test("composition: the choice slot judges the pre-separator payload only", () => {
@@ -1173,6 +1016,24 @@ describe("route: freeform tail", () => {
 		const px = asRun(route(prefixish, "+edit -- m"));
 		expect(px.args).toEqual(["edit"]);
 		expect(px.text).toBe("m");
+	});
+
+	test("a choice-match rule runs its freeform tail and renders it", () => {
+		const spec = defineCommand({
+			name: "sendchoice",
+			rules: [
+				{
+					id: "go",
+					match: { kind: "choice", options: [fixed("on"), fixed("off")] },
+					freeform: { label: "<note>" },
+					summary: "send a choice note",
+				},
+			],
+		});
+		const run = asRun(route(spec, "on -- hello"));
+		expect(run.args).toEqual(["on"]);
+		expect(run.text).toBe("hello");
+		expect(usageLine(spec)).toBe("Usage: /sendchoice <on | off> [-- <note>]");
 	});
 });
 

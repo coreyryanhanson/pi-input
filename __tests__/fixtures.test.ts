@@ -1,20 +1,20 @@
 /**
- * No-lock-in fixtures: the four real consumer grammars, encoded as specs and
- * asserted against the actual routes and help output. Sources:
+ * Migration sketches and cross-family scenario fixtures: the consumer grammars
+ * are sketched as specs and asserted against the actual routes and help output
+ * so their structural and completion wiring stays pinned until each consumer
+ * migrates. Sources:
  *
- * - `/api` from pi-lean-host `core/api-toggle.ts`, `core/secrets-command.ts`,
- *   `core/verify-command.ts`, `core/delete-command.ts` and
- *   `core/oauth-command.ts`. The `--code`/`--redirect-uri` names the plain
- *   arm and `init` share are the stress case for per-rule flag resolution.
- * - `/tbox` from pi-tbox (`src/defaults.ts`: `DEFAULTS_HELP`,
- *   `KNOWN_DEFAULTS_FLAGS`, the save/clear-only `--global` scope rule; plus
- *   the `list`, `solo`, `focus` and root surfaces).
- * - `/web` from pi-lean-portal (the toggle ladder, `profile`).
- * - `/kb` from gnubrain (the merged toggle arms).
+ * - `/api` sketch from pi-lean-host `core/api-toggle.ts`,
+ *   `core/secrets-command.ts`, `core/verify-command.ts`,
+ *   `core/delete-command.ts` and `core/oauth-command.ts`, plus the migration
+ *   plan's family shapes. The `--code`/`--redirect-uri` names the plain arm
+ *   and `init` share are the stress case for per-rule flag resolution.
+ * - `/web` sketch from pi-lean-portal (the toggle ladder, `profile`).
+ * - `/kb` sketch from gnubrain (the merged toggle arms).
  *
- * The `optfree`, `twoglyph` and `plusplus` specs are engine fixtures in
- * `specs.ts`; the consumer grammars and cross-family scenario fixtures live
- * below.
+ * Engine fixtures live in `specs.ts` and are exercised by the completion
+ * suites; the sketches and scenario fixtures below pin consumer-shaped
+ * grammars.
  *
  * Wording the specs force: value flags are `--flag=value` everywhere, `help`
  * is payload rather than an alias, and unknown-subcommand/misuse input
@@ -29,11 +29,9 @@ import {
 	defineGroup,
 	fixed,
 	free,
-	glyph,
 	helpText,
 	pointer,
 	renderRoute,
-	reservedLiterals,
 	type Route,
 	route,
 	usageLine,
@@ -48,7 +46,6 @@ import {
 	sweepOffers,
 	valuesOf,
 } from "./helpers.ts";
-import { optfree, plusplus, twoglyph } from "./specs.ts";
 
 type RunRoute = Partial<Extract<Route, { kind: "run" }>>;
 type ErrRoute = Partial<Extract<Route, { kind: "error" }>>;
@@ -70,7 +67,7 @@ const INIT_FLAG_LINES = INIT_FLAGS.map(
 );
 
 // ---------------------------------------------------------------------------
-// /api — from pi-lean-host
+// /api — host migration sketch
 // ---------------------------------------------------------------------------
 
 // oauth-command.ts: bare /api oauth lists the token store; init carries the
@@ -584,266 +581,6 @@ describe("fixture /api: help", () => {
 });
 
 // ---------------------------------------------------------------------------
-// /tbox defaults — from pi-tbox src/defaults.ts
-// ---------------------------------------------------------------------------
-
-// defaults.ts: bare /tbox defaults shows the pins (handleDefaults' sub default
-// "show"); save and clear accept --global; show and restore do not (the
-// scope rule is structural via per-rule flags); unknown-subcommand and
-// misuse input produces the router's structural errors.
-const defaults = defineCommand({
-	name: "defaults",
-	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "print settings defaults",
-		},
-		{
-			id: "show",
-			match: { kind: "words", word: "show" },
-			summary: "list settings-defaults pins, annotated by scope",
-		},
-		{
-			id: "save",
-			match: { kind: "words", word: "save" },
-			flags: [
-				{ kind: "bool", name: "global", description: "apply to every group" },
-			],
-			summary: "snapshot live on/off state into settings",
-		},
-		{
-			id: "clear",
-			match: { kind: "words", word: "clear" },
-			flags: [
-				{ kind: "bool", name: "global", description: "apply to every group" },
-			],
-			summary: "remove the toolsetDefaults block from a scope",
-		},
-		{
-			id: "restore",
-			match: { kind: "words", word: "restore" },
-			summary: "apply settings defaults to live state now (lifts focus)",
-		},
-	],
-});
-
-describe("fixture /tbox defaults: routes", () => {
-	test("bare /tbox defaults runs home (delegates to show)", () => {
-		expect(route(defaults, "")).toEqual({
-			kind: "run",
-			path: "home",
-			args: [],
-			flags: new Map(),
-		});
-	});
-
-	test("the four subcommands route", () => {
-		for (const verb of ["show", "restore"]) {
-			expect(route(defaults, verb)).toMatchObject({ kind: "run", args: [] });
-		}
-		for (const verb of ["save", "clear"]) {
-			expect(route(defaults, verb)).toMatchObject({
-				kind: "run",
-				flags: new Map(),
-			});
-		}
-	});
-
-	test("--global is accepted on the write-scoped subcommands only", () => {
-		expect(route(defaults, "save --global")).toMatchObject({
-			kind: "run",
-			flags: new Map([["global", true]]),
-		});
-		expect(route(defaults, "clear --global")).toMatchObject({
-			kind: "run",
-			flags: new Map([["global", true]]),
-		});
-		// The --global misuse error enumerates the accepting siblings.
-		for (const verb of ["show", "restore"]) {
-			const r = asError(route(defaults, `${verb} --global`));
-			expect(r.path).toBe(verb);
-			expect(renderRoute(defaults, r)).toBe(
-				`Unknown flag --global for /defaults ${verb}. Known on: /defaults save, /defaults clear.`,
-			);
-		}
-	});
-
-	test("unknown subcommands and extra words are structural errors", () => {
-		const junk = route(defaults, "junk");
-		expect(junk).toMatchObject({ kind: "error", reason: "unknown-input" });
-		if (junk.kind !== "error") return;
-		expect(renderRoute(defaults, junk)).toBe(
-			"Unknown input for /defaults. See: /defaults --help.",
-		);
-		expect(route(defaults, "save extra")).toMatchObject({
-			kind: "error",
-			reason: "arity",
-			path: "save",
-		});
-	});
-});
-
-describe("fixture /tbox defaults: help and reservation", () => {
-	test("the family page and the save rule page", () => {
-		expect(helpText(defaults)).toBe(
-			[
-				"print settings defaults",
-				"  /defaults",
-				"",
-				"list settings-defaults pins, annotated by scope",
-				"  /defaults show",
-				"",
-				"snapshot live on/off state into settings",
-				"  /defaults save",
-				"  Flags:",
-				"    --global — apply to every group",
-				"",
-				"remove the toolsetDefaults block from a scope",
-				"  /defaults clear",
-				"  Flags:",
-				"    --global — apply to every group",
-				"",
-				"apply settings defaults to live state now (lifts focus)",
-				"  /defaults restore",
-				"",
-				DEFAULT_FOOTER,
-			].join("\n"),
-		);
-		expect(helpText(defaults, "save")).toBe(
-			[
-				"snapshot live on/off state into settings",
-				"  /defaults save",
-				"  Flags:",
-				"    --global — apply to every group",
-				"",
-				DEFAULT_FOOTER,
-			].join("\n"),
-		);
-	});
-
-	test("the defaults sub's literals are reserved", () => {
-		expect([...reservedLiterals(defaults)].sort()).toEqual([
-			"clear",
-			"restore",
-			"save",
-			"show",
-		]);
-	});
-});
-
-// ---------------------------------------------------------------------------
-// /tbox list — from pi-tbox src/list.ts
-// ---------------------------------------------------------------------------
-
-// list.ts: /tbox list carries --flat and the --active|--inactive filter pair,
-// which the consumer enforces as a refusal. Here the pair is a declared
-// exclusive set: the router refuses two committed members and the help page
-// renders the set as its own named section, while the Views prose (the
-// default view beside --flat, which no flag section states) keeps its home
-// in details.
-const tboxList = defineCommand({
-	name: "tbox",
-	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "print toolset list",
-		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			flags: [
-				{ kind: "bool", name: "flat", description: "render one line per tool" },
-				{
-					kind: "set",
-					label: "Filters",
-					flags: [
-						{
-							kind: "bool",
-							name: "active",
-							description: "list active tools only",
-						},
-						{
-							kind: "bool",
-							name: "inactive",
-							description: "list inactive tools only",
-						},
-					],
-				},
-			],
-			summary: "list tools",
-			details: [
-				"Views (mutually exclusive):",
-				"  (default)   grouped by toolset",
-				"  --flat      one row per tool",
-			],
-		},
-	],
-});
-
-describe("fixture /tbox list: routes", () => {
-	test("one member of the set runs; both refuse on one line", () => {
-		const run = asRun(route(tboxList, "list --flat --active"));
-		expect(run.path).toBe("list");
-		expect(run.flags).toEqual(
-			new Map([
-				["flat", true],
-				["active", true],
-			]),
-		);
-
-		const refused = asError(route(tboxList, "list --inactive --active"));
-		expect(refused.reason).toBe("exclusive");
-		expect(refused.path).toBe("list");
-		expect(refused.form).toBe("tbox list");
-	});
-});
-
-describe("fixture /tbox list: help", () => {
-	test("the rule page renders the named set section; the views prose stays in details", () => {
-		expect(helpText(tboxList, "list")).toBe(
-			[
-				"list tools",
-				"Views (mutually exclusive):",
-				"  (default)   grouped by toolset",
-				"  --flat      one row per tool",
-				"",
-				"  /tbox list",
-				"  Flags:",
-				"    --flat — render one line per tool",
-				"  Filters (mutually exclusive):",
-				"    --active — list active tools only",
-				"    --inactive — list inactive tools only",
-				"",
-				DEFAULT_FOOTER,
-			].join("\n"),
-		);
-	});
-});
-
-// The subject slot and the choice's free option share the rule's supplier
-// through the per-option calls.
-describe("fixture optfree: the optional choice with a free option", () => {
-	test("the line runs with the choice absent", () => {
-		const r = asRun(route(optfree, "+tools"));
-		expect(r.args).toEqual(["tools"]);
-	});
-
-	test("the completer offers the fixed words and the free option's supplied values", async () => {
-		const complete = argumentCompletions(optfree, {
-			tool: (partial) =>
-				["tools", "list", "open"].filter((w) => w.startsWith(partial)),
-		});
-		// The subject slot keeps the existing supplier protocol.
-		await expectRow(complete, "+", ["+tools ", "+list ", "+open "]);
-		// A reserved word only the free option would fill is never offered —
-		// the offer test and the refusal read one value-aware predicate.
-		await expectRow(complete, "+tools list", null);
-	});
-});
-
-// ---------------------------------------------------------------------------
 // Argument completions, no suppliers: every candidate is spec vocabulary or
 // the router's own --help; a free-form payload position completes nothing.
 // Each value is the completed line so far — the string pi splices over the
@@ -1009,37 +746,6 @@ describe("fixture /api: argument completions", () => {
 		await expectRows(complete, rows);
 		const items = await complete('secrets "--d');
 		expect(items?.map((item) => item.label)).toEqual(["--delete"]);
-	});
-});
-
-describe("fixture /tbox defaults: argument completions", () => {
-	const complete = argumentCompletions(defaults);
-
-	test("the no-supplier matrix", async () => {
-		const rows: Array<[string, string[] | null]> = [
-			["", ["show ", "save ", "clear ", "restore ", "--help "]],
-			["s", ["show ", "save "]],
-			["save ", ["save --global ", "save --help "]],
-			["save --g", ["save --global "]],
-			["save --global ", ["save --global --global ", "save --global --help "]],
-			["show --global ", ["show --global --help "]],
-			["save x ", ["save x --help "]],
-		];
-		await expectRows(complete, rows);
-	});
-});
-
-describe("argument completions: word-prefix glyph states", () => {
-	const complete = argumentCompletions(twoglyph);
-
-	test("at the complete glyph the subject slot owns and completes nothing unsupplied", async () => {
-		const rows: Array<[string, string[] | null]> = [
-			["xx", null],
-			// A committed bare glyph is an incomplete glyph: a dead prefix.
-			["xx ", ["xx --help "]],
-			["xray ", ["xray --help "]],
-		];
-		await expectRows(complete, rows);
 	});
 });
 
@@ -1291,81 +997,6 @@ describe("fixture /api: argument completions with suppliers", () => {
 	});
 });
 
-describe("argumentCompletions: twoglyph with a supplier", () => {
-	const complete = argumentCompletions(twoglyph, {
-		xx: () => ["brush"],
-	});
-
-	test("mid-glyph the supplier is never consulted; the complete glyph goes live", async () => {
-		const rows: Array<[string, string[] | null]> = [
-			["", ["xx", "xray ", "--help "]],
-			// Mid-glyph: the glyph completes beside any other x-prefixed
-			// candidate, and the subject list never appears.
-			["x", ["xx", "xray "]],
-			// At the complete glyph the supplier sees the stripped partial.
-			["xx", ["xxbrush "]],
-			// A space after the bare glyph is an incomplete glyph: dead, supplier
-			// or not.
-			["xx ", ["xx --help "]],
-			// A dead committed flag keeps the glyph slot shut too.
-			["--x x", null],
-		];
-		await expectRows(complete, rows);
-	});
-
-	test("a supplier `--` word under the glyph stays addressable", async () => {
-		// The glyph re-adds before the `--` drop: "+--quartz" classifies as a
-		// word, so the subject value survives.
-		const complete = argumentCompletions(twoglyph, {
-			xx: () => ["brush", "--quartz"],
-		});
-		await expectRow(complete, "xx", ["xxbrush ", "xx--quartz "]);
-	});
-});
-
-describe("argumentCompletions: the two-character choice glyph", () => {
-	type Call = { partial: string; slot: CompletionSlot };
-	const recording = (calls: Call[]): CompletionSuppliers<typeof plusplus> => ({
-		pick: (partial, slot) => {
-			calls.push({ partial, slot });
-			return slot.option === "value"
-				? ["+a", "plain"].filter((w) => w.startsWith(partial))
-				: ["brush"].filter((w) => w.startsWith(partial));
-		},
-	});
-
-	test("mid-glyph the bare row stands and the free option is still the one consulted", async () => {
-		const calls: Call[] = [];
-		const complete = argumentCompletions(plusplus, recording(calls));
-		// The empty partial: the fixed word, the bare glyph (a strict prefix of
-		// it), the free option's values — the glyph option's supplier waits.
-		await expectRow(complete, "", ["on ", "++", "+a ", "plain ", "--help "]);
-		// Mid-glyph: the bare `++` row and the free value that begins with the
-		// strict prefix coexist — only the full glyph claims a value — and the
-		// glyph option's supplier is still not consulted. A mid-word partial is
-		// no flag or empty token, so --help is not offered here.
-		await expectRow(complete, "+", ["++", "+a "]);
-		expect(calls).toEqual([
-			{
-				partial: "",
-				slot: { position: 0, words: [], flags: [], option: "value" },
-			},
-			{
-				partial: "+",
-				slot: { position: 0, words: [], flags: [], option: "value" },
-			},
-		]);
-		// At the complete glyph the bare row has yielded and the glyph option's
-		// supplier answers the stripped partial; the free one is not consulted.
-		await expectRow(complete, "++", ["++brush "]);
-		expect(calls).toHaveLength(3);
-		expect(calls[2]).toEqual({
-			partial: "",
-			slot: { position: 0, words: [], flags: [], option: "toolset" },
-		});
-	});
-});
-
 // The offer invariant over the /api grammar with its real suppliers, so it
 // cannot pass vacuously: per-path vocabularies, a whitespace value committing
 // as its quoted form, and a supplier passing values through unfiltered.
@@ -1406,24 +1037,19 @@ describe("argumentCompletions: the pi contract, type-pinned", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Consumer grammar mirrors: the choice declared as the match. Sources:
+// Migration sketches: the choice declared as the match. Sources are the PLAN
+// sketches plus the pre-migration consumers:
 //
-// - `/web` from pi-lean-portal `browser-toggle.ts` — the
+// - `/web` sketch from pi-lean-portal `browser-toggle.ts` — the
 //   `<on | off | learn>` toggle ladder, every option a fixed word, the choice
-//   declared as the match. pi-lean-host `api-toggle.ts`'s ladder is the same
-//   shape (command name and summary prose aside), so one fixture covers both.
-// - `/web profile` from pi-lean-portal `browser-profile.ts` — the
+//   declared as the match.
+// - `/web profile` sketch from pi-lean-portal `browser-profile.ts` — the
 //   `<create | clear | delete> <name>` mutators and the
 //   `<clear-all | prune> [--confirm]` bulk pair, fixed options sharing the
 //   grammar after the choice ("clear" and "clear-all" the reachable prefix
 //   pair the fixed-word equality claiming leaves alone).
-// - `/tbox focus` from pi-tbox `index.ts` (FOCUS_USAGE) — fixed words beside
-//   a free option and a glyph option in one choice slot.
-// - the `/tbox` root merge from pi-tbox `index.ts` —
-//   `<<all | <group> | +<toolset>> [on | off]>`, the free option as the
-//   level's absorber.
-// - `/kb` from gnubrain `kbCommand.ts` — the `<name> on|off` / `all on|off`
-//   merge into `<<all | <name>> on | off>`.
+// - `/kb` sketch from gnubrain `kbCommand.ts` — the `<name> on|off` /
+//   `all on|off` merge into `<<all | <name>> on | off>`.
 // ---------------------------------------------------------------------------
 
 const webLadder = defineCommand({
@@ -1631,166 +1257,6 @@ describe("fixture /web profile: the mutator and bulk match choices", () => {
 		expect(helpText(webProfile, "profile")).toContain(
 			"bulk removal (--confirm confirms)\n  /web profile <clear-all | prune>\n  Flags:\n    --confirm — confirm without prompting",
 		);
-	});
-});
-
-const tboxFocus = defineCommand({
-	name: "tbox",
-	rules: [
-		{
-			id: "focus",
-			match: { kind: "words", word: "focus" },
-			slots: [
-				{
-					kind: "choice",
-					options: [
-						free("group"),
-						glyph("+", "toolset"),
-						fixed("off"),
-						fixed("release"),
-					],
-				},
-			],
-			summary: "focus on a group or toolset, or exit focus",
-		},
-	],
-});
-
-describe("fixture /tbox focus: fixed words beside the free and glyph options", () => {
-	test("each option fills as typed, the fixed words included", () => {
-		expect(asRun(route(tboxFocus, "focus web")).args).toEqual(["web"]);
-		expect(asRun(route(tboxFocus, "focus +paint")).args).toEqual(["+paint"]);
-		expect(asRun(route(tboxFocus, "focus off")).args).toEqual(["off"]);
-		expect(asRun(route(tboxFocus, "focus release")).args).toEqual(["release"]);
-	});
-
-	test("the unfilled choice is the missing refusal", () => {
-		expect(asError(route(tboxFocus, "focus")).reason).toBe("missing");
-	});
-
-	test("the fixed words are reserved tree-wide, the free value still data", () => {
-		// A group literally named like the rule's selector word is refused as
-		// data — the free option is the only one that could fill it.
-		expect(asError(route(tboxFocus, "focus focus")).reason).toBe("reserved");
-	});
-
-	test("the popup offers the fixed words and the bare glyph beside the supplier's values", async () => {
-		const complete = argumentCompletions(tboxFocus, {
-			focus: (partial, slot) =>
-				(slot.option === "toolset"
-					? ["paint", "shell"]
-					: ["web", "api"]
-				).filter((w) => w.startsWith(partial)),
-		});
-		await expectRow(complete, "focus ", [
-			"focus +",
-			"focus off ",
-			"focus release ",
-			"focus web ",
-			"focus api ",
-			"focus --help ",
-		]);
-		await expectRow(complete, "focus +p", ["focus +paint "]);
-	});
-
-	test("help renders the merged form", () => {
-		expect(usageLine(tboxFocus, "focus")).toBe(
-			"Usage: /tbox focus <<group> | +<toolset> | off | release>",
-		);
-	});
-});
-
-const tboxRoot = defineCommand({
-	name: "tbox",
-	rules: [
-		{
-			id: "sync",
-			match: { kind: "words", word: "sync" },
-			summary: "align the live tool set with declared toolset state",
-		},
-		{
-			id: "unit",
-			match: {
-				kind: "choice",
-				options: [fixed("all"), free("group"), glyph("+", "toolset")],
-			},
-			slots: [
-				{
-					kind: "choice",
-					options: [fixed("on"), fixed("off")],
-					optional: true,
-				},
-			],
-			summary: "enable or disable all toolsets, a group, or one toolset",
-		},
-		{ id: "home", match: { kind: "bare" }, summary: "print toolset state" },
-	],
-});
-
-describe("fixture /tbox root merge: the three arms as one choice", () => {
-	test("the free option absorbs unclaimed tokens while the fixed and glyph options own-claim theirs", () => {
-		expect(asRun(route(tboxRoot, "all")).args).toEqual(["all"]);
-		expect(asRun(route(tboxRoot, "all on")).args).toEqual(["all", "on"]);
-		expect(asRun(route(tboxRoot, "+paint off")).args).toEqual([
-			"+paint",
-			"off",
-		]);
-		expect(asRun(route(tboxRoot, "g1")).args).toEqual(["g1"]);
-		// Bare entry is a run, not a refusal: the verb choice is optional and
-		// the handler's classifier answers no verb at the absent args[1].
-		expect(asRun(route(tboxRoot, "")).path).toBe("home");
-	});
-
-	test("the reserved fixed words refuse as free-fill data", () => {
-		// "on" is the verb choice's fixed word — tree-reserved — so a group
-		// named "on" is data the free option cannot take.
-		expect(asError(route(tboxRoot, "on")).reason).toBe("reserved");
-		expect(asError(route(tboxRoot, "on off")).reason).toBe("reserved");
-	});
-
-	test("a wrong verb at the declared choice slot is the enum refusal", () => {
-		const r = asError(route(tboxRoot, "all bogus"));
-		expect(r.reason).toBe("enum");
-		expect(r.path).toBe("unit");
-	});
-
-	test("a sibling selector own-claims its word beside a free-carrying choice", () => {
-		expect(asRun(route(tboxRoot, "sync")).path).toBe("sync");
-	});
-
-	test("over-supply past the optional verb is the arity refusal", () => {
-		expect(asError(route(tboxRoot, "all on extra")).reason).toBe("arity");
-	});
-
-	test("help renders the merged form", () => {
-		expect(usageLine(tboxRoot, "unit")).toBe(
-			"Usage: /tbox <all | <group> | +<toolset>> [on | off]",
-		);
-		// The rule's summary heads its block.
-		expect(helpText(tboxRoot, "unit").split("\n")[0]).toBe(
-			"enable or disable all toolsets, a group, or one toolset",
-		);
-	});
-
-	test("the contested position offers the merged arms beside the sibling selector", async () => {
-		const complete = argumentCompletions(tboxRoot, {
-			unit: (partial, slot) =>
-				(slot.option === "toolset" ? ["paint", "shell"] : ["g1", "g2"]).filter(
-					(w) => w.startsWith(partial),
-				),
-		});
-		await expectRow(complete, "", [
-			"sync ",
-			"all ",
-			"+",
-			"g1 ",
-			"g2 ",
-			"--help ",
-		]);
-		// The verb choice's fixed words offer at the choice's own position.
-		await expectRow(complete, "all ", ["all on ", "all off ", "all --help "]);
-		// Past the glyph, the stripped partial consults the glyph option alone.
-		await expectRow(complete, "+p", ["+paint "]);
 	});
 });
 

@@ -40,15 +40,15 @@ type Refusal =
 type Judgment = Refusal | { kind: "run"; args: string[] };
 
 /** The reserved literals of the passed command tree: every declared `word`
- * plus every choice slot's fixed options, at every level — the root and all
- * nested `sub`s, deduplicated. A `bare` rule contributes nothing — only
- * literals the router matches against are reserved: a literal a sibling of
- * this level own-claims routes to that sibling, and the rest of the
- * tree-wide vocabulary is reserved because a spec word captured in an
- * unprefixed slot is never handler data. Takes the command root —
- * a nested group would derive a partial vocabulary and under-refuse. The
- * router refuses a reserved word captured in a positional slot against this
- * full vocabulary; your write gate owns creation-time exclusion beyond it.
+ * plus every fixed option of every choice — slot or match — at every level
+ * (the root and all nested `sub`s), deduplicated. A `bare` rule contributes
+ * nothing. Reservation is tree-wide: a spec word captured in an unprefixed
+ * slot is never handler data, so every selector word and fixed choice word
+ * is reserved whether or not a sibling owns it at the level's first token.
+ * Takes the command root — a nested group would derive a partial vocabulary
+ * and under-refuse. The router refuses a reserved word captured in a
+ * positional slot against this full vocabulary; your write gate owns
+ * creation-time exclusion beyond it.
  *
  * Memoized per command root: the router calls this per routed line and the
  * completion walker once per registration — one walk serves both lifetimes.
@@ -171,7 +171,7 @@ function judge(
 		const word = args[index];
 		if (word === undefined) continue;
 		if (classifyOption(word, slot.options) === undefined) {
-			return { kind: "dead", reason: "enum", slot: word };
+			return { kind: "dead", reason: "enum", word };
 		}
 	}
 	return { kind: "run", args };

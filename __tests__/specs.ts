@@ -7,8 +7,8 @@ import {
 	type Command,
 } from "../src/command/index.ts";
 
-// Engine fixtures for the route/help/completion suites; the consumer
-// grammars live in `fixtures.test.ts`.
+// Engine fixtures for the route/help/completion suites; the migration sketches
+// and cross-family scenarios live in `fixtures.test.ts`.
 
 // Main engine fixture: /web with two verb families.
 
@@ -742,6 +742,122 @@ export const plusplus = defineCommand({
 	],
 });
 
+// A single-dash word-prefix: its `-` partial also prefixes every flag and
+// `--help`, while a `--` partial is engine-only and never reaches the supplier.
+export const dashprefix = defineCommand({
+	name: "dashprefix",
+	rules: [
+		{
+			id: "home",
+			match: { kind: "bare" },
+			flags: [{ kind: "bool", name: "verbose", description: "be verbose" }],
+			summary: "print status",
+		},
+		{
+			id: "subject",
+			match: { kind: "word-prefix", prefix: "-" },
+			slots: [{ kind: "word", name: "subject" }],
+			summary: "apply a single-dash subject",
+		},
+	],
+});
+
+// A single-dash choice glyph with the same flag-namespace overlap.
+export const dashchoice = defineCommand({
+	name: "dashchoice",
+	rules: [
+		{
+			id: "home",
+			match: { kind: "bare" },
+			flags: [{ kind: "bool", name: "verbose", description: "be verbose" }],
+			summary: "print status",
+		},
+		{
+			id: "pick",
+			match: {
+				kind: "choice",
+				options: [fixed("on"), glyph("-", "subject")],
+			},
+			summary: "pick a single-dash subject",
+		},
+	],
+});
+
+// An exclusive-set flag surface shared by routing and completion tests.
+export const excl = defineCommand({
+	name: "excl",
+	rules: [
+		{
+			id: "list",
+			match: { kind: "words", word: "list" },
+			summary: "list with exclusive filters",
+			flags: [
+				{
+					kind: "bool",
+					name: "flat",
+					description: "render one line per tool",
+				},
+				{
+					kind: "set",
+					label: "Filters",
+					flags: [
+						{
+							kind: "bool",
+							name: "active",
+							description: "list active tools only",
+						},
+						{
+							kind: "bool",
+							name: "inactive",
+							description: "list inactive tools only",
+						},
+					],
+				},
+			],
+		},
+		{
+			id: "all",
+			match: { kind: "words", word: "all" },
+			summary: "all members",
+			flags: [
+				{
+					kind: "set",
+					label: "Members",
+					flags: [
+						{ kind: "bool", name: "one", description: "the first member" },
+						{ kind: "bool", name: "two", description: "the second member" },
+						{ kind: "bool", name: "three", description: "the third member" },
+					],
+				},
+			],
+		},
+		{
+			id: "grab",
+			match: { kind: "words", word: "grab" },
+			slots: [{ kind: "word", name: "a" }],
+			summary: "grab with switches",
+			flags: [
+				{
+					kind: "set",
+					label: "Switches",
+					flags: [
+						{
+							kind: "bool",
+							name: "force",
+							description: "skip the confirmation prompt",
+						},
+						{
+							kind: "value",
+							name: "code",
+							description: "the authorization code",
+						},
+					],
+				},
+			],
+		},
+	],
+});
+
 /** Every engine fixture, so the offer sweep enrolls a new fixture in one place. */
 export const allSpecs: readonly Command[] = [
 	web,
@@ -767,4 +883,7 @@ export const allSpecs: readonly Command[] = [
 	optfree,
 	twoglyph,
 	plusplus,
+	dashprefix,
+	dashchoice,
+	excl,
 ];

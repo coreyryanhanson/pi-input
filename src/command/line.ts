@@ -7,6 +7,12 @@
 
 import type { SpanToken, ScanTail } from "../internal/parse.ts";
 
+/** Whether a token — or the partial token under the cursor — belongs to the
+ * engine's `--` flag/help namespace rather than payload words. */
+export function isFlagNamespace(token: string): boolean {
+	return token.startsWith("--");
+}
+
 /** The shared `--`/`--help` classification of a token run: a bare `--help`
  * token is a help request, any other `--`-prefixed token is a flag, and the
  * rest are words. The router and the completion walker both read it. */
@@ -20,7 +26,7 @@ function classifyTokens(tokens: readonly string[]): {
 	const flagTokens: string[] = [];
 	for (const token of tokens) {
 		if (token === "--help") help = true;
-		else if (token.startsWith("--")) flagTokens.push(token);
+		else if (isFlagNamespace(token)) flagTokens.push(token);
 		else words.push(token);
 	}
 	return { words, flagTokens, help };

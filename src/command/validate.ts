@@ -29,6 +29,8 @@ import {
 	type ChoiceOption,
 	type ChoiceSlot,
 	type Command,
+	type Flag,
+	type FlagEntry,
 	type Group,
 	type Match,
 	type Rule,
@@ -58,6 +60,9 @@ const FLAG_KEYS = {
 
 /** The fields an exclusive set entry reads. */
 const SET_KEYS = new Set(["kind", "label", "flags"]);
+
+/** The fields a freeform declaration reads. */
+const FREE_KEYS = new Set(["label"]);
 
 /** The fields each rule role reads; any other declared field would be
  * silently ignored at run time. The arms are disjoint on `sub` and the bare
@@ -110,18 +115,79 @@ function quotedList(keys: readonly string[]): string {
 	return keys.map((key) => `"${key}"`).join(", ");
 }
 
+/** Resolves the field table for a discriminant, refusing an unknown kind
+ * before any table lookup can miss. */
+function kindKeys<K extends string>(
+	scan: RuleScan,
+	table: Partial<Record<K, ReadonlySet<string>>>,
+	kind: K,
+	what: string,
+): ReadonlySet<string> {
+	const keys = table[kind];
+	if (keys === undefined) {
+		scan.refuse(
+			`declares an unknown ${what} kind "${String(kind)}" — declare one of ${Object.keys(table).join(", ")}`,
+		);
+	}
+	return keys;
+}
+
+/** Whether a cast-built value is a non-array object. */
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The shape a descriptor must expose for its declared keys to be checked:
+ * either a discriminant-carrying object or a freeform declaration. */
+type DeadKeyValue = { readonly kind?: string; readonly label?: string };
+
+/** Refuses fields the resolved descriptor kind does not read. */
+function refuseDeadKeys(
+	scan: RuleScan,
+	value: DeadKeyValue,
+	keys: ReadonlySet<string>,
+	what: string,
+	reader: string,
+): void {
+	const deadKeys = Object.keys(value).filter((key) => !keys.has(key));
+	if (deadKeys.length > 0) {
+		scan.refuse(
+			`declares the ${what} field ${quotedList(deadKeys)}, which no ${reader} field reads — the field would be silently ignored at run time; drop them`,
+		);
+	}
+}
+
 /** Whether two prefix-shaped strings overlap: one begins with the other. */
 const related = (a: string, b: string): boolean =>
 	a.startsWith(b) || b.startsWith(a);
 
-/** What one level collects across its rules: the claim surfaces the
- * sibling-claim checks read after the rule loop, and the single-absorber
+/** The kind of first-token own claim a rule makes. A selector and a fixed
+ * choice word claim by equality; a prefix and a glyph choice claim by
+ * prefix. */
+type ClaimKind = "selector" | "prefix" | "fixed" | "glyph";
+
+/** One first-token own claim collected at a level. */
+type OwnClaim = { id: string; kind: ClaimKind; text: string };
+
+const claimIsPrefix = (kind: ClaimKind): boolean =>
+	kind === "prefix" || kind === "glyph";
+
+/** Whether two own claims overlap at the contested first token. */
+function claimsOverlap(a: OwnClaim, b: OwnClaim): boolean {
+	const aPrefix = claimIsPrefix(a.kind);
+	const bPrefix = claimIsPrefix(b.kind);
+	if (aPrefix && bPrefix) return related(a.text, b.text);
+	if (aPrefix) return b.text.startsWith(a.text);
+	if (bPrefix) return a.text.startsWith(b.text);
+	return a.text === b.text;
+}
+
+/** What one level collects across its rules: the own claims the
+ * sibling-claim check reads after the rule loop, and the single-absorber
  * bookkeeping the loop maintains as rules are scanned. */
 type LevelScan = {
 	ids: Set<string>;
-	selectors: Map<string, string>;
-	prefixes: { prefix: string; id: string }[];
-	matchChoices: { id: string; options: readonly ChoiceOption[] }[];
+	claims: OwnClaim[];
 	absorberId?: string;
 	absorberKind?: "fallback" | "choice";
 	bareId?: string;
@@ -155,9 +221,13 @@ const GRAMMAR_UNSAFE = /[\s<>[\]|]/;
  * level once from the root — the single call site, so every violation reports
  * under the command's name with the offending rule's route path. */
 export function assertSpec(command: Command): void {
+	const commandName = isObject(command) ? String(command.name) : "";
 	const fail = (message: string): never => {
-		throw new Error(`pi-input/command (${String(command.name)}): ${message}`);
+		throw new Error(`pi-input/command (${commandName}): ${message}`);
 	};
+	if (!isObject(command)) {
+		fail(`the command spec must be an object with a name and a rules array`);
+	}
 	// The name prefixes every message and every rendered pointer and usage
 	// line, so it is checked first — an invalid one would make every prefix
 	// lie.
@@ -181,11 +251,14 @@ function walkGroup(
 	path: string,
 	fail: (message: string) => never,
 ): void {
+	if (!isObject(group)) {
+		fail(
+			`the group${path === "" ? "" : ` at "${path}"`} must be an object — every level declares a rules array`,
+		);
+	}
 	const level: LevelScan = {
 		ids: new Set(),
-		selectors: new Map(),
-		prefixes: [],
-		matchChoices: [],
+		claims: [],
 	};
 	// Violation messages name the rule's route path, so a nested failure points
 	// at the family the broken rule lives in.
@@ -206,7 +279,49 @@ function walkGroup(
 			`the group${path === "" ? "" : ` at "${path}"`} does not declare a rules array — every level declares its rules as a list; declare rules: []`,
 		);
 	}
-	for (const rule of group.rules) {
+	for (const rawRule of group.rules as readonly unknown[]) {
+		if (!isObject(rawRule)) {
+			fail(
+				`the group${path === "" ? "" : ` at "${path}"`} declares a rule that is not an object — every rule declares id, match and summary`,
+			);
+		}
+		// SAFETY: the object guard above rejects non-objects; the checks below
+		// enforce the declared Rule arm contract on cast-built values.
+		const rule = rawRule as unknown as Rule;
+		if (typeof rule.id !== "string") {
+			fail(
+				`rule id must be a string — route paths, help paths and handler keys are derived from ids`,
+			);
+		}
+		if (!isObject(rule.match)) {
+			fail(
+				`rule "${at(rule.id)}" declares no match object — every rule declares a match`,
+			);
+		}
+		if (rule.slots !== undefined && !Array.isArray(rule.slots)) {
+			fail(
+				`rule "${at(rule.id)}" declares slots that are not a list — every rule's slots is a list; declare slots: []`,
+			);
+		}
+		if (rule.sub !== undefined && !isObject(rule.sub)) {
+			fail(
+				`rule "${at(rule.id)}" declares sub that is not a group object — every family declares sub: defineGroup({ rules: [...] })`,
+			);
+		}
+		if (rule.match.kind === "choice") {
+			if (!Array.isArray(rule.match.options)) {
+				fail(
+					`rule "${at(rule.id)}" declares a choice match without an options array — declare options: [...]`,
+				);
+			}
+			for (const option of rule.match.options as readonly unknown[]) {
+				if (!isObject(option)) {
+					fail(
+						`rule "${at(rule.id)}" declares a choice option that is not an object — every option declares a kind`,
+					);
+				}
+			}
+		}
 		const scan: RuleScan = {
 			rule,
 			slots: slotsOf(rule),
@@ -237,31 +352,50 @@ function walkGroup(
 	checkSiblingClaims(level, at, fail);
 }
 
-/** Collects a rule's claims into the level scan, refusing a duplicated rule
- * id and a duplicated selector word as each would collapse routing onto one
- * rule. */
+/** Collects a rule's own first-token claims into the level scan, refusing
+ * a duplicated rule id, which would collapse two rules onto one handler. */
 function scanRuleClaims(scan: RuleScan, level: LevelScan): void {
-	const { rule, at, fail, refuse } = scan;
+	const { rule, at, fail } = scan;
 	if (level.ids.has(rule.id)) {
 		fail(
 			`rule id "${at(rule.id)}" is duplicated — two rules with one id collapse onto a single handler`,
 		);
 	}
 	level.ids.add(rule.id);
-	if (rule.match.kind === "words") {
-		const existing = level.selectors.get(rule.match.word);
-		if (existing !== undefined) {
-			refuse(
-				`declares the selector word "${rule.match.word}", which rule "${at(existing)}" already declares — both rules own-claim the same first token and tie at declaration with no resolution; rename one of them`,
-			);
-		}
-		level.selectors.set(rule.match.word, rule.id);
-	}
-	if (rule.match.kind === "word-prefix") {
-		level.prefixes.push({ prefix: rule.match.prefix, id: rule.id });
-	}
-	if (rule.match.kind === "choice") {
-		level.matchChoices.push({ id: rule.id, options: rule.match.options });
+	switch (rule.match.kind) {
+		case "words":
+			level.claims.push({
+				id: rule.id,
+				kind: "selector",
+				text: rule.match.word,
+			});
+			break;
+		case "word-prefix":
+			level.claims.push({
+				id: rule.id,
+				kind: "prefix",
+				text: rule.match.prefix,
+			});
+			break;
+		case "choice":
+			for (const option of rule.match.options) {
+				if (option.kind === "fixed") {
+					level.claims.push({
+						id: rule.id,
+						kind: "fixed",
+						text: option.word,
+					});
+				} else if (option.kind === "glyph") {
+					level.claims.push({
+						id: rule.id,
+						kind: "glyph",
+						text: option.glyph,
+					});
+				}
+			}
+			break;
+		default:
+			break;
 	}
 }
 
@@ -270,16 +404,22 @@ function scanRuleClaims(scan: RuleScan, level: LevelScan): void {
  * router cannot match back. */
 function checkSelectorShape(scan: RuleScan): void {
 	const { rule, refuse } = scan;
+	if (rule.match.kind !== "words" && rule.match.kind !== "word-prefix") return;
 	const selector = selectorOf(rule);
+	if (typeof selector !== "string") {
+		return refuse(
+			`declares a selector that is not a string (${typeof selector}) — a selector is rendered inside the typed address and its level's grammar token and matched against whitespace-split tokens, so it must be a non-empty string free of whitespace and <, >, [, ], |`,
+		);
+	}
 	if (selector === "") {
 		refuse(`declares an empty selector, which would match every input`);
 	}
-	if (selector !== undefined && selector.startsWith("--")) {
+	if (selector.startsWith("--")) {
 		refuse(
 			`declares a "--"-prefixed selector — every "--"-prefixed token is classified as a flag or a help request before selectors match, so the rule could never match`,
 		);
 	}
-	if (selector !== undefined && GRAMMAR_UNSAFE.test(selector)) {
+	if (GRAMMAR_UNSAFE.test(selector)) {
 		refuse(
 			`declares the selector "${selector}" — a selector is rendered inside the typed address and its level's grammar token and matched against whitespace-split tokens, so it must be free of whitespace and <, >, [, ], |`,
 		);
@@ -356,6 +496,11 @@ function checkBareRule(scan: RuleScan, level: LevelScan): void {
  * collide with the family placeholder's spelling. */
 function checkSlotName(scan: RuleScan, name: string, names: Set<string>): void {
 	const { refuse } = scan;
+	if (typeof name !== "string") {
+		refuse(
+			`declares a word slot name that is not a string (${typeof name}) — a name is rendered as a grammar token ("<name>") and read as the slot's identity, so it must be a string; name the slot`,
+		);
+	}
 	if (name === "" || GRAMMAR_UNSAFE.test(name)) {
 		refuse(
 			`declares the word slot name "${name}" — a name is rendered as a grammar token ("<name>") and read as the slot's identity, so it must be non-empty and free of whitespace and <, >, [, ], |`,
@@ -392,27 +537,35 @@ function checkRuleFields(scan: RuleScan): void {
 			`declares the rule field ${quotedList(deadKeys)}, which no ${role} rule field reads — the field would be silently ignored at run time; drop them`,
 		);
 	}
-	const deadMatchKeys = Object.keys(rule.match).filter(
-		(key) => !MATCH_KEYS[rule.match.kind].has(key),
+	refuseDeadKeys(
+		scan,
+		rule.match,
+		kindKeys(scan, MATCH_KEYS, rule.match.kind, "match"),
+		`${rule.match.kind} match`,
+		"match",
 	);
-	if (deadMatchKeys.length > 0) {
-		refuse(
-			`declares the ${rule.match.kind} match field ${quotedList(deadMatchKeys)}, which no match field reads — the field would be silently ignored at run time; drop them`,
-		);
-	}
 }
 
 function checkSlotFields(scan: RuleScan): void {
-	const { refuse } = scan;
 	for (const slot of scan.slots) {
-		const deadKeys = Object.keys(slot).filter(
-			(key) => !SLOT_KEYS[slot.kind].has(key),
-		);
-		if (deadKeys.length > 0) {
-			refuse(
-				`declares the ${slot.kind} slot field ${quotedList(deadKeys)}, which no slot field reads — the field would be silently ignored at run time; drop them`,
+		const rawSlot: unknown = slot;
+		if (!isObject(rawSlot)) {
+			scan.refuse(
+				`declares a slot that is not an object — every slot declares a kind`,
 			);
 		}
+		if (slot.kind === "choice" && !Array.isArray(slot.options)) {
+			scan.refuse(
+				`declares a choice slot without an options array — declare options: [...]`,
+			);
+		}
+		refuseDeadKeys(
+			scan,
+			slot,
+			kindKeys(scan, SLOT_KEYS, slot.kind, "slot"),
+			`${slot.kind} slot`,
+			"slot",
+		);
 	}
 }
 
@@ -515,14 +668,18 @@ function checkChoiceOptionCount(scan: RuleScan, choice: ChoiceScan): void {
 function checkChoiceOptionTexts(scan: RuleScan, choice: ChoiceScan): void {
 	const { refuse } = scan;
 	for (const option of choice.slot.options) {
-		const deadKeys = Object.keys(option).filter(
-			(key) => !OPTION_KEYS[option.kind].has(key),
-		);
-		if (deadKeys.length > 0) {
+		if (!isObject(option)) {
 			refuse(
-				`declares the ${option.kind} option field ${quotedList(deadKeys)}, which no option field reads — the field would be silently ignored at run time; drop them`,
+				`declares a choice option that is not an object — every option declares a kind`,
 			);
 		}
+		refuseDeadKeys(
+			scan,
+			option,
+			kindKeys(scan, OPTION_KEYS, option.kind, "option"),
+			`${option.kind} option`,
+			"option",
+		);
 		if (option.kind === "free" && option.name === "subcommand") {
 			refuse(
 				`declares the free option name "subcommand" — the spelling is reserved: a family renders "<subcommand>" in its parent's usage line, so a declared name must not render with that spelling; rename the option`,
@@ -538,6 +695,11 @@ function checkChoiceOptionTexts(scan: RuleScan, choice: ChoiceScan): void {
 							["name", option.name],
 						];
 		for (const [part, value] of texts) {
+			if (typeof value !== "string") {
+				refuse(
+					`declares a choice option with a non-string ${part} (${typeof value}) — every choice option text is matched or rendered, so it must be a string`,
+				);
+			}
 			if (value === "") {
 				refuse(
 					`declares a choice option with an empty ${part} — an empty word or name fills and renders nothing`,
@@ -791,15 +953,27 @@ function checkSetLabel(
 function checkFlags(scan: RuleScan): void {
 	const { rule, refuse } = scan;
 	if (rule.flags === undefined) return;
+	if (!Array.isArray(rule.flags)) {
+		refuse(
+			`declares flags that are not a list — every rule's flags is an ordered list of entries; declare flags: []`,
+		);
+	}
 	const declared = new Set<string>();
 	const setLabels = new Set<string>();
-	for (const entry of rule.flags) {
-		const members = flagsOf(entry);
+	for (const rawEntry of rule.flags as readonly unknown[]) {
+		if (!isObject(rawEntry)) {
+			refuse(
+				`declares a flag entry that is not an object — every flag entry declares a kind`,
+			);
+		}
+		// SAFETY: the object guard above rejects non-objects; the checks below
+		// enforce the FlagEntry contract on cast-built values.
+		const entry = rawEntry as unknown as FlagEntry;
 		if (entry.kind === "set") {
-			const deadKeys = Object.keys(entry).filter((key) => !SET_KEYS.has(key));
-			if (deadKeys.length > 0) {
+			refuseDeadKeys(scan, entry, SET_KEYS, "set", "set");
+			if (!Array.isArray(entry.flags)) {
 				refuse(
-					`declares the set field ${quotedList(deadKeys)}, which no set field reads — the field would be silently ignored at run time; drop them`,
+					`declares an exclusive set whose flags are not a list — a set's flags is an ordered list of flag entries; declare flags: []`,
 				);
 			}
 			if (entry.flags.length < 2) {
@@ -809,13 +983,27 @@ function checkFlags(scan: RuleScan): void {
 			}
 			checkSetLabel(scan, entry.label, setLabels);
 		}
-		for (const flag of members) {
-			const deadKeys = Object.keys(flag).filter(
-				(key) => !FLAG_KEYS[flag.kind].has(key),
-			);
-			if (deadKeys.length > 0) {
+		for (const rawFlag of flagsOf(entry) as readonly unknown[]) {
+			if (!isObject(rawFlag)) {
 				refuse(
-					`declares the ${flag.kind} flag field ${quotedList(deadKeys)}, which no flag field reads — the field would be silently ignored at run time; drop them`,
+					`declares a flag that is not an object — every flag declares kind, name and description`,
+				);
+			}
+			// SAFETY: the object guard above rejects non-objects; the checks
+			// below enforce the Flag contract on cast-built values.
+			const flag = rawFlag as unknown as Flag;
+			refuseDeadKeys(
+				scan,
+				flag,
+				kindKeys(scan, FLAG_KEYS, flag.kind, "flag"),
+				`${flag.kind} flag`,
+				"flag",
+			);
+			if (typeof flag.name !== "string") {
+				refuse(
+					flag.name === undefined
+						? `declares a flag without a name — a flag token's name is everything after "--", so every flag must declare a name; name the flag`
+						: `declares a flag with a non-string name (${typeof flag.name}) — a flag token's name is everything after "--", so it must be a string; name the flag`,
 				);
 			}
 			if (flag.name === "") {
@@ -862,6 +1050,12 @@ function checkFlags(scan: RuleScan): void {
 function checkFreeform(scan: RuleScan): void {
 	const { rule, refuse } = scan;
 	if (rule.freeform === undefined) return;
+	if (!isObject(rule.freeform)) {
+		refuse(
+			`declares freeform that is not an object — freeform is an optional object carrying an optional label`,
+		);
+	}
+	refuseDeadKeys(scan, rule.freeform, FREE_KEYS, "freeform", "freeform");
 	if (rule.freeform.label === "") {
 		refuse(
 			`declares freeform with an empty label — the label is the rendered grammar token, so an empty one renders an empty bracket; declare a label or omit the field`,
@@ -883,157 +1077,69 @@ function checkFreeform(scan: RuleScan): void {
 	}
 }
 
-/** The sibling-claim checks over everything the level collected: contested
- * first tokens between selectors, prefixes and match choices; the contested
- * pairs own-claim the same token and tie at declaration with no resolution,
- * so the loser could never fill or be offered. Each check runs in turn — the
- * order decides which contested pair a multiply-contested level reports
- * first. */
+/** Refuses any contested own claim at the level's first token: two rules
+ * whose claims overlap tie at declaration with no resolution, so one could
+ * never fill or be offered. */
 function checkSiblingClaims(
 	level: LevelScan,
 	at: (id: string) => string,
 	fail: (message: string) => never,
 ): void {
-	checkSelectorAgainstPrefix(level, at, fail);
-	checkPrefixAgainstPrefix(level, at, fail);
-	checkMatchChoiceAgainstSiblings(level, at, fail);
-	checkMatchChoiceAgainstMatchChoice(level, at, fail);
-}
-
-/** A selector word that starts with a sibling prefix is contested: the
- * prefix owns every token beginning with it and the completer offers the
- * prefix rule's slot before the selector can be typed, so the selector is
- * unoffered in the popup — and both rules own-claim the token, so the pair
- * ties at declaration. */
-function checkSelectorAgainstPrefix(
-	level: LevelScan,
-	at: (id: string) => string,
-	fail: (message: string) => never,
-): void {
-	for (const { prefix, id } of level.prefixes) {
-		for (const [word, selectorId] of level.selectors) {
-			if (!word.startsWith(prefix)) continue;
-			fail(
-				`rule "${at(selectorId)}" declares the selector word "${word}", which starts with the prefix "${prefix}" of rule "${at(id)}" — both rules own-claim the selector's token and tie at declaration with no resolution, and the completer offers the prefix rule's slot before the selector can be typed, so the selector is unaddressable; rename one of them`,
-			);
+	const { claims } = level;
+	for (let i = 0; i < claims.length; i += 1) {
+		const first = claims[i];
+		if (first === undefined) continue;
+		for (let j = i + 1; j < claims.length; j += 1) {
+			const second = claims[j];
+			if (second === undefined || first.id === second.id) continue;
+			if (!claimsOverlap(first, second)) continue;
+			fail(claimRefusal(first, second, at));
 		}
 	}
 }
 
-/** Sibling prefixes that overlap (one starts with the other, or they are
- * equal) are contested: both own-claim every token they share, so the pair
- * ties at declaration with no resolution and the shared tokens go to
- * neither. */
-function checkPrefixAgainstPrefix(
-	level: LevelScan,
+/** The refusal sentence for one overlapping own-claim pair, keyed by the
+ * pair's roles so each contested shape keeps its explanation and remedy. */
+function claimRefusal(
+	a: OwnClaim,
+	b: OwnClaim,
 	at: (id: string) => string,
-	fail: (message: string) => never,
-): void {
-	for (const { prefix, id } of level.prefixes) {
-		for (const { prefix: sibling, id: siblingId } of level.prefixes) {
-			if (id === siblingId || !sibling.startsWith(prefix)) continue;
-			fail(
-				`rule "${at(id)}" declares the prefix "${prefix}" and rule "${at(siblingId)}" declares the prefix "${sibling}", which starts with it — the tokens both prefixes share go to neither: both rules own-claim them and the pair ties at declaration with no resolution; rename one of them`,
-			);
+): string {
+	const of = (kind: ClaimKind): OwnClaim => (a.kind === kind ? a : b);
+	const pair = [a.kind, b.kind].sort().join("-");
+	switch (pair) {
+		case "selector-selector":
+			return `rule "${at(b.id)}" declares the selector word "${b.text}", which rule "${at(a.id)}" already declares — both rules own-claim the same first token and tie at declaration with no resolution; rename one of them`;
+		case "prefix-prefix":
+			return `rule "${at(a.id)}" declares the prefix "${a.text}" and rule "${at(b.id)}" declares the prefix "${b.text}" — one begins with the other, so the tokens both prefixes share go to neither: both rules own-claim them and the pair ties at declaration with no resolution; rename one of them`;
+		case "prefix-selector": {
+			const selector = of("selector");
+			const prefix = of("prefix");
+			return `rule "${at(selector.id)}" declares the selector word "${selector.text}", which starts with the prefix "${prefix.text}" of rule "${at(prefix.id)}" — both rules own-claim the selector's token and tie at declaration with no resolution, and the completer offers the prefix rule's slot before the selector can be typed, so the selector is unaddressable; rename one of them`;
 		}
-	}
-}
-
-/** A match choice stands at the level's first token, the contested position
- * that sibling selectors, prefixes and match choices own-claim — so a shared
- * token leaves one option that could never fill, refused as a selector
- * word beginning with a sibling prefix is. The checks read only the match
- * form: a choice declared as a slot stands at a payload position those
- * first-token claims never reach, and meets sibling vocabulary only
- * through the tree-wide reservation of its fixed words. */
-function checkMatchChoiceAgainstSiblings(
-	level: LevelScan,
-	at: (id: string) => string,
-	fail: (message: string) => never,
-): void {
-	for (const choice of level.matchChoices) {
-		for (const option of choice.options) {
-			if (option.kind === "fixed") {
-				const selectorId = level.selectors.get(option.word);
-				if (selectorId !== undefined) {
-					fail(
-						`rule "${at(choice.id)}" declares the fixed word "${option.word}", which rule "${at(selectorId)}" already declares as its selector word — both claim the level's first token by equality, so one could never fill; rename one of them`,
-					);
-				}
-				for (const { prefix, id } of level.prefixes) {
-					if (!option.word.startsWith(prefix)) continue;
-					fail(
-						`rule "${at(choice.id)}" declares the fixed word "${option.word}", which begins with the prefix "${prefix}" of rule "${at(id)}" — both rules own-claim every matching token and tie at declaration with no resolution, so the fixed word could never fill; rename one of them`,
-					);
-				}
-			}
-			if (option.kind === "glyph") {
-				for (const { prefix, id } of level.prefixes) {
-					if (!related(option.glyph, prefix)) {
-						continue;
-					}
-					fail(
-						`rule "${at(choice.id)}" declares the glyph "${option.glyph}" and rule "${at(id)}" declares the prefix "${prefix}" — one begins with the other, so the tokens one claims the other claims too and one could never fill; rename one of them`,
-					);
-				}
-				for (const [word, selectorId] of level.selectors) {
-					if (!word.startsWith(option.glyph)) continue;
-					fail(
-						`rule "${at(choice.id)}" declares the glyph "${option.glyph}", which the selector word "${word}" of rule "${at(selectorId)}" begins with — both rules own-claim the token and tie at declaration with no resolution, so one could never fill; rename one of them`,
-					);
-				}
-			}
+		case "fixed-selector": {
+			const fixed = of("fixed");
+			const selector = of("selector");
+			return `rule "${at(fixed.id)}" declares the fixed word "${fixed.text}", which rule "${at(selector.id)}" already declares as its selector word — both claim the level's first token by equality, so one could never fill; rename one of them`;
 		}
-	}
-}
-
-/** Two match choices at one level share the contested position: two fixed
- * words only when equal (a fixed word claims by equality, leaving a
- * prefix pair such as "clear" and "clear-all" both reachable), while a
- * glyph takes part in any prefix relation, its claiming being by prefix. */
-function checkMatchChoiceAgainstMatchChoice(
-	level: LevelScan,
-	at: (id: string) => string,
-	fail: (message: string) => never,
-): void {
-	for (const [a, first] of level.matchChoices.entries()) {
-		for (const [b, second] of level.matchChoices.entries()) {
-			if (b <= a) continue;
-			for (const option of first.options) {
-				for (const sibling of second.options) {
-					if (
-						option.kind === "fixed" &&
-						sibling.kind === "fixed" &&
-						option.word === sibling.word
-					) {
-						fail(
-							`rules "${at(first.id)}" and "${at(second.id)}" both declare the fixed word "${option.word}" in their match choices — both claim the token by equality, so one could never fill; rename one of them`,
-						);
-					}
-					// A glyph takes part in any prefix relation with the sibling
-					// choice's fixed words and glyphs; two free options are already
-					// refused by the single-absorber check.
-					const glyph = option.kind === "glyph" ? option.glyph : undefined;
-					const siblingGlyph =
-						sibling.kind === "glyph" ? sibling.glyph : undefined;
-					const pairs: [string, string, string, string][] = [];
-					if (glyph !== undefined && siblingGlyph !== undefined) {
-						pairs.push([glyph, siblingGlyph, "glyph", "glyph"]);
-					}
-					if (glyph !== undefined && sibling.kind === "fixed") {
-						pairs.push([glyph, sibling.word, "glyph", "fixed word"]);
-					}
-					if (siblingGlyph !== undefined && option.kind === "fixed") {
-						pairs.push([siblingGlyph, option.word, "glyph", "fixed word"]);
-					}
-					for (const [one, other, oneWhat, otherWhat] of pairs) {
-						if (!related(other, one)) continue;
-						fail(
-							`rule "${at(first.id)}" and rule "${at(second.id)}" declare the ${oneWhat} "${one}" and the ${otherWhat} "${other}", one beginning with the other — the values one claims the other claims too and one could never fill; rename one of them`,
-						);
-					}
-				}
-			}
+		case "fixed-prefix": {
+			const fixed = of("fixed");
+			const prefix = of("prefix");
+			return `rule "${at(fixed.id)}" declares the fixed word "${fixed.text}", which begins with the prefix "${prefix.text}" of rule "${at(prefix.id)}" — both rules own-claim every matching token and tie at declaration with no resolution, so the fixed word could never fill; rename one of them`;
 		}
+		case "glyph-prefix": {
+			const glyph = of("glyph");
+			const prefix = of("prefix");
+			return `rule "${at(glyph.id)}" declares the glyph "${glyph.text}" and rule "${at(prefix.id)}" declares the prefix "${prefix.text}" — one begins with the other, so the tokens one claims the other claims too and one could never fill; rename one of them`;
+		}
+		case "glyph-selector": {
+			const glyph = of("glyph");
+			const selector = of("selector");
+			return `rule "${at(glyph.id)}" declares the glyph "${glyph.text}", which the selector word "${selector.text}" of rule "${at(selector.id)}" begins with — both rules own-claim the token and tie at declaration with no resolution, so one could never fill; rename one of them`;
+		}
+		case "fixed-fixed":
+			return `rules "${at(a.id)}" and "${at(b.id)}" both declare the fixed word "${a.text}" in their match choices — both claim the token by equality, so one could never fill; rename one of them`;
+		default:
+			return `rule "${at(a.id)}" and rule "${at(b.id)}" declare the ${a.kind === "fixed" ? "fixed word" : "glyph"} "${a.text}" and the ${b.kind === "fixed" ? "fixed word" : "glyph"} "${b.text}", one beginning with the other — the values one claims the other claims too and one could never fill; rename one of them`;
 	}
 }

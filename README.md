@@ -139,9 +139,9 @@ selector word, a prefix, or a match choice's fixed or glyph option — take thei
 tokens first; an absorber (`fallback`, or a match choice carrying a free option)
 takes whatever no own claim took. Declaration order otherwise affects display
 only: usage lines and help blocks follow it (except that a level's bare block
-leads its page), and popup offers join rule by rule in declaration order (except
-that the fallback supplier's values join after every rule's offers, then flags
-and `--help`). Five match kinds:
+leads its page), and popup offers join rule by rule in declaration order for
+each rule's own vocabulary, while the absorber's supplier values join after
+every rule's own offers, then flags and `--help`. Five match kinds:
 
 - `words` — the verb matcher: the selector word must match exactly, and the
   words after it bind to the rule's declared `slots` (below; default none).
@@ -280,11 +280,11 @@ sections (see Help renderers). The router adds no requiredness of its own — a
 run without the separator routes with `text: undefined`, a committed-but-empty
 tail routes with `text: ""` — so a required tail is the handler's contract,
 enforced in the handler's own vocabulary (narrow `text ?? ""` and refuse). The
-field is admissible on `words`, `word-prefix`, `fallback` and `bare` rules — a
-`bare` rule declaring it is what makes the sole-word shape (`/note -- body`)
-reachable — and the rule union refuses it on a rule carrying a `sub`. Because
-the tail begins where `--` says, composition is structural: the declared slots
-judge the pre-separator payload only.
+field is admissible on `words`, `word-prefix`, `choice`, `fallback` and `bare`
+rules — a `bare` rule declaring it is what makes the sole-word shape
+(`/note -- body`) reachable — and the rule union refuses it on a rule carrying a
+`sub`. Because the tail begins where `--` says, composition is structural: the
+declared slots judge the pre-separator payload only.
 
 ### Dispatch
 
@@ -339,9 +339,10 @@ the default rendering, and wording stays caller-owned. An error route carries a
 structural `reason` (`unknown-flag`, `unclaimed-tail`, `missing-value`,
 `empty-value`, `missing`, `arity`, `enum`, `exclusive`, `incomplete-glyph`,
 `unknown-input`, `reserved`), the rejecting site's route-form `path`, its
-grammar `form` and typed `address`; `renderRoute(command, r)` composes the
-default sentence from that structure, and a caller overriding the wording per
-reason renders from the same fields at the dispatch site without forking the
+grammar `form` and typed `address` — the fields of the exported `Site<C>` type,
+for helpers that render their own wording; `renderRoute(command, r)` composes
+the default sentence from that structure, and a caller overriding the wording
+per reason renders from the same fields at the dispatch site without forking the
 router. What each reason's route carries field by field, the unknown-flag
 sibling enumeration and the `reserved` invariant are in the
 [reference](https://github.com/coreyryanhanson/pi-input/blob/main/src/command/README.md).
@@ -391,10 +392,11 @@ All read the same spec, so help cannot drift from dispatch:
   namespace.
 
 A level's usage line derives from its rules — no level declares one: one entry
-per rule in declaration order, joined by a spaced pipe — the rule's selector
-word (a family renders its selector plus `<subcommand>`; the children stay in
-the family's own line), its slot grammar, and its freeform tail. Flags never
-enter the line, and nothing is elided or truncated.
+per contributing rule in declaration order, joined by a spaced pipe — the rule's
+selector word (a family renders its selector plus `<subcommand>`; the children
+stay in the family's own line), its slot grammar, and its freeform tail. A bare
+rule without `freeform` contributes no entry, so a bare-only level renders its
+address alone. Flags never enter the line, and nothing is elided or truncated.
 
 Renderer paths are the route path: rule ids `/`-joined without the command name
 (`cookies/remove`), omitted for the root — the same form `Route.path` and
@@ -404,10 +406,10 @@ handler `input.path` use, so a handler can re-render help for its own path with
 route's path flows into `renderRoute` uncast. Every rendered address and grammar
 — usage lines, help-page form lines, error sentences and pointers — derives from
 the typed match (the declared `word`, the prefix glyph), never from the rule id:
-bare and fallback rules render as their level's address, so any text the engine
-renders routes back when typed. Summaries, details, notes and flag descriptions
-are caller-owned prose. Rule ids stay internal identity (handler keys, route
-paths) and need not be typeable.
+bare, fallback and choice-match rules render as their level's address, so any
+text the engine renders routes back when typed. Summaries, details, notes and
+flag descriptions are caller-owned prose. Rule ids stay internal identity
+(handler keys, route paths) and need not be typeable.
 
 ## Command argument completions
 
@@ -512,7 +514,7 @@ const suppliers = {
   subject is typed blind.
 
 The choice-position call protocol — per-option calls to the rule's supplier —
-and the contested first position's fallback union (offered order, dedupe, the
+and the contested first position's offer union (offered order, dedupe, the
 reserved filter) are specified in the
 [reference](https://github.com/coreyryanhanson/pi-input/blob/main/src/command/README.md).
 

@@ -152,7 +152,9 @@ export function acceptsFlags(
  * `word-prefix` rule never accept: the fallback's address plus the token
  * re-raises the unknown-flag refusal (flags-only input dies at the level
  * before fallback matching), and a prefix rule's address alone is an
- * incomplete-glyph refusal (the subject rides the glyph). */
+ * incomplete-glyph refusal (the subject rides the glyph). A `choice` match
+ * rule never appears either: its address is the level's own, so it has no
+ * sibling address to enumerate. */
 function flagAcceptors(group: Group, token: string): Rule[] {
 	return group.rules.filter(
 		(rule) =>

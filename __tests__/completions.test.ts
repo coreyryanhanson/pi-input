@@ -15,11 +15,19 @@ import {
 	web,
 	tboxish,
 	kbish,
+	glyphish,
+	freeish,
 	tailish,
 	notish,
 	notebare,
 	choicy,
 	actuatish,
+	dashprefix,
+	dashchoice,
+	excl,
+	optfree,
+	twoglyph,
+	plusplus,
 } from "./specs.ts";
 
 // ---------------------------------------------------------------------------
@@ -259,7 +267,8 @@ describe("argumentCompletions: kbish", () => {
 // ---------------------------------------------------------------------------
 // Argument completions with suppliers over the word-prefix/subject/
 // choice-slot specs: the slots own their words and the supplier waits. The
-// glyph timing and the contested-fallback union live in fixtures.test.ts.
+// glyph timing cases live below; the /api contested-fallback union lives in
+// fixtures.test.ts.
 // ---------------------------------------------------------------------------
 
 describe("argumentCompletions: tboxish with suppliers", () => {
@@ -385,6 +394,13 @@ describe("argumentCompletions: the per-option calls at a choice position", () =>
 				slot: { position: 1, words: ["on"], flags: [], name: "name" },
 			},
 		]);
+	});
+
+	test("a -- partial at a leaf skips the positional supplier and keeps the engine tail", async () => {
+		const calls: Call[] = [];
+		const complete = argumentCompletions(choicy, recording(calls));
+		await expectRow(complete, "pick --", ["pick --help "]);
+		expect(calls).toEqual([]);
 	});
 });
 
@@ -530,9 +546,9 @@ describe("argumentCompletions: absorber-first levels", () => {
 		await expectRow(complete, "", [
 			"all ",
 			"+",
-			"kb1 ",
 			"list ",
 			"@",
+			"kb1 ",
 			"--help ",
 		]);
 		expect(asRun(route(actuatish, "@tools")).path).toBe("toolset");
@@ -544,6 +560,64 @@ describe("argumentCompletions: absorber-first levels", () => {
 		});
 		await expectRow(complete, "", ["+", "mine ", "--help "]);
 		expect(asRun(route(fallbackPrefixFirst, "+tools")).path).toBe("toolset");
+	});
+});
+
+// A single-dash prefix or glyph shares its partial `-` with every flag and
+// `--help`, while a `--` partial is engine-only and never consults suppliers.
+
+describe("argumentCompletions: single-dash vocabulary and the flag namespace", () => {
+	test("a single-dash word-prefix offers its supplier and the engine tail at `-`", async () => {
+		const calls: Array<{ partial: string; slot: CompletionSlot }> = [];
+		const complete = argumentCompletions(dashprefix, {
+			subject: (partial, slot) => {
+				calls.push({ partial, slot });
+				return ["alpha", "--zap"].filter((word) => word.startsWith(partial));
+			},
+		});
+		await expectRow(complete, "-", ["-alpha ", "--verbose ", "--help "]);
+		await expectRow(complete, "-a", ["-alpha "]);
+		await expectRow(complete, "--", ["--verbose ", "--help "]);
+		await expectRow(complete, "--v", ["--verbose "]);
+		await expectRow(complete, "--verbose -", [
+			"--verbose --verbose ",
+			"--verbose --help ",
+		]);
+		expect(calls).toEqual([
+			{
+				partial: "",
+				slot: { position: 0, words: [], flags: [], name: "subject" },
+			},
+			{
+				partial: "a",
+				slot: { position: 0, words: [], flags: [], name: "subject" },
+			},
+		]);
+	});
+
+	test("a single-dash choice glyph offers its supplier and the engine tail at `-`", async () => {
+		const calls: Array<{ partial: string; slot: CompletionSlot }> = [];
+		const complete = argumentCompletions(dashchoice, {
+			pick: (partial, slot) => {
+				calls.push({ partial, slot });
+				return ["alpha", "--zap"].filter((word) => word.startsWith(partial));
+			},
+		});
+		await expectRow(complete, "", ["on ", "-", "--verbose ", "--help "]);
+		await expectRow(complete, "-", ["-alpha ", "--verbose ", "--help "]);
+		await expectRow(complete, "-a", ["-alpha "]);
+		await expectRow(complete, "--", ["--verbose ", "--help "]);
+		await expectRow(complete, "--v", ["--verbose "]);
+		expect(calls).toEqual([
+			{
+				partial: "",
+				slot: { position: 0, words: [], flags: [], option: "subject" },
+			},
+			{
+				partial: "a",
+				slot: { position: 0, words: [], flags: [], option: "subject" },
+			},
+		]);
 	});
 });
 
@@ -601,5 +675,212 @@ describe("argumentCompletions: the freeform silent region", () => {
 			["add --help ", null],
 		];
 		await expectRows(complete, rows);
+	});
+});
+
+describe("argumentCompletions: choice and word offers without suppliers", () => {
+	test("a supplier-less glyph option offers the bare glyph only at the empty partial", async () => {
+		const complete = argumentCompletions(glyphish);
+		// The bare glyph is the discovery half: with no supplier wired, the
+		// empty partial's strict-prefix row is the only advertisement of the
+		// form — the user types the rest blind. The glyph ends mid-token: no
+		// trailing space, the caret stays inside the word being typed.
+		await expectRow(complete, "solo ", ["solo all ", "solo +", "solo --help "]);
+		// The glyph is complete and no supplier answers it: the bare row has
+		// yielded and nothing replaces it — the popup closes.
+		await expectRow(complete, "solo +", null);
+		await expectRow(complete, "solo a", ["solo all "]);
+	});
+
+	test("the completer offers the fixed words and never the reserved data", async () => {
+		const complete = argumentCompletions(freeish);
+		await expectRow(complete, "solo ", ["solo all ", "solo --help "]);
+		// A reserved word only the free option would fill is not offered —
+		// the offer test and the refusal read one value-aware predicate. No
+		// supplier is wired, so the free option offers nothing at all here.
+		await expectRow(complete, "solo list", null);
+	});
+
+	test("the completer offers --help alone for the reserved word slot", async () => {
+		const complete = argumentCompletions(tailish);
+		await expectRow(complete, "set on ", ["set on --help "]);
+	});
+});
+
+describe("argumentCompletions: exclusive flag suppression", () => {
+	test("the popup never offers a flag another committed member of its set would make refused", async () => {
+		const complete = argumentCompletions(excl);
+		await expectRow(complete, "list --", [
+			"list --flat ",
+			"list --active ",
+			"list --inactive ",
+			"list --help ",
+		]);
+		await expectRow(complete, "list --active --", [
+			"list --active --flat ",
+			"list --active --active ",
+			"list --active --help ",
+		]);
+		// Mid-word: the suppressed member leaves nothing starting with "--i".
+		await expectRow(complete, "list --active --i", null);
+	});
+
+	test("at a contested position the suppression judges per candidate against the rule that candidate would run", async () => {
+		const rooted = defineCommand({
+			name: "rooted",
+			rules: [
+				{
+					id: "home",
+					match: { kind: "bare" },
+					summary: "rooted home",
+					flags: [
+						{
+							kind: "set",
+							label: "Members",
+							flags: [
+								{ kind: "bool", name: "one", description: "the first member" },
+								{ kind: "bool", name: "two", description: "the second member" },
+							],
+						},
+					],
+				},
+				{
+					id: "a",
+					match: { kind: "words", word: "a" },
+					summary: "a command",
+					flags: [
+						{
+							kind: "set",
+							label: "Members",
+							flags: [
+								{ kind: "bool", name: "one", description: "the first member" },
+								{ kind: "bool", name: "two", description: "the second member" },
+							],
+						},
+					],
+				},
+			],
+		});
+		const complete = argumentCompletions(rooted);
+		await expectRow(complete, "--", ["--one ", "--two ", "--help "]);
+		await expectRow(complete, "--one --", ["--one --one ", "--one --help "]);
+		// The set declared only on the leaf suppresses nothing at the contested
+		// position — but a word candidate is offered only where its claiming
+		// rule accepts the committed flags, and "a"'s set is fully committed.
+		await expectRow(complete, "--one --two ", ["--one --two --help "]);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Engine fixture completion states: optional choice and two-character glyphs.
+// ---------------------------------------------------------------------------
+
+// The subject slot and the choice's free option share the rule's supplier
+// through the per-option calls.
+describe("fixture optfree: the optional choice with a free option", () => {
+	test("the line runs with the choice absent", () => {
+		const r = asRun(route(optfree, "+tools"));
+		expect(r.args).toEqual(["tools"]);
+	});
+
+	test("the completer offers the fixed words and the free option's supplied values", async () => {
+		const complete = argumentCompletions(optfree, {
+			tool: (partial) =>
+				["tools", "list", "open"].filter((w) => w.startsWith(partial)),
+		});
+		// The subject slot keeps the existing supplier protocol.
+		await expectRow(complete, "+", ["+tools ", "+list ", "+open "]);
+		// A reserved word only the free option would fill is never offered —
+		// the offer test and the refusal read one value-aware predicate.
+		await expectRow(complete, "+tools list", null);
+	});
+});
+
+describe("argument completions: word-prefix glyph states", () => {
+	const complete = argumentCompletions(twoglyph);
+
+	test("at the complete glyph the subject slot owns and completes nothing unsupplied", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["xx", null],
+			// A committed bare glyph is an incomplete glyph: a dead prefix.
+			["xx ", ["xx --help "]],
+			["xray ", ["xray --help "]],
+		];
+		await expectRows(complete, rows);
+	});
+});
+
+describe("argumentCompletions: twoglyph with a supplier", () => {
+	const complete = argumentCompletions(twoglyph, {
+		xx: () => ["brush"],
+	});
+
+	test("mid-glyph the supplier is never consulted; the complete glyph goes live", async () => {
+		const rows: Array<[string, string[] | null]> = [
+			["", ["xx", "xray ", "--help "]],
+			// Mid-glyph: the glyph completes beside any other x-prefixed
+			// candidate, and the subject list never appears.
+			["x", ["xx", "xray "]],
+			// At the complete glyph the supplier sees the stripped partial.
+			["xx", ["xxbrush "]],
+			// A space after the bare glyph is an incomplete glyph: dead, supplier
+			// or not.
+			["xx ", ["xx --help "]],
+			// A dead committed flag keeps the glyph slot shut too.
+			["--x x", null],
+		];
+		await expectRows(complete, rows);
+	});
+
+	test("a supplier `--` word under the glyph stays addressable", async () => {
+		// The glyph re-adds before the `--` drop: "+--quartz" classifies as a
+		// word, so the subject value survives.
+		const complete = argumentCompletions(twoglyph, {
+			xx: () => ["brush", "--quartz"],
+		});
+		await expectRow(complete, "xx", ["xxbrush ", "xx--quartz "]);
+	});
+});
+
+describe("argumentCompletions: the two-character choice glyph", () => {
+	type Call = { partial: string; slot: CompletionSlot };
+	const recording = (calls: Call[]): CompletionSuppliers<typeof plusplus> => ({
+		pick: (partial, slot) => {
+			calls.push({ partial, slot });
+			return slot.option === "value"
+				? ["+a", "plain"].filter((w) => w.startsWith(partial))
+				: ["brush"].filter((w) => w.startsWith(partial));
+		},
+	});
+
+	test("mid-glyph the bare row stands and the free option is still the one consulted", async () => {
+		const calls: Call[] = [];
+		const complete = argumentCompletions(plusplus, recording(calls));
+		// The empty partial: the fixed word, the bare glyph (a strict prefix of
+		// it), the free option's values — the glyph option's supplier waits.
+		await expectRow(complete, "", ["on ", "++", "+a ", "plain ", "--help "]);
+		// Mid-glyph: the bare `++` row and the free value that begins with the
+		// strict prefix coexist — only the full glyph claims a value — and the
+		// glyph option's supplier is still not consulted. A mid-word partial is
+		// no flag or empty token, so --help is not offered here.
+		await expectRow(complete, "+", ["++", "+a "]);
+		expect(calls).toEqual([
+			{
+				partial: "",
+				slot: { position: 0, words: [], flags: [], option: "value" },
+			},
+			{
+				partial: "+",
+				slot: { position: 0, words: [], flags: [], option: "value" },
+			},
+		]);
+		// At the complete glyph the bare row has yielded and the glyph option's
+		// supplier answers the stripped partial; the free one is not consulted.
+		await expectRow(complete, "++", ["++brush "]);
+		expect(calls).toHaveLength(3);
+		expect(calls[2]).toEqual({
+			partial: "",
+			slot: { position: 0, words: [], flags: [], option: "toolset" },
+		});
 	});
 });

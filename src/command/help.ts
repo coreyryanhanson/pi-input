@@ -16,7 +16,7 @@
 
 import { addressOf, formOf, levelFormOf } from "./derive.ts";
 import {
-	enumSlotMessage,
+	enumWordMessage,
 	exclusiveFlagMessage,
 	expectedFormMessage,
 	flagValueMessage,
@@ -164,7 +164,7 @@ export function renderRoute<C extends Command>(
 		case "empty-value":
 			return flagValueMessage(route, route);
 		case "enum":
-			return enumSlotMessage(route, route.slot);
+			return enumWordMessage(route, route.word);
 		case "incomplete-glyph":
 		case "missing":
 			return expectedFormMessage(route);

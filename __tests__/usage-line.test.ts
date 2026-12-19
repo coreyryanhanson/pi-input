@@ -7,7 +7,7 @@ import {
 } from "../src/command/index.ts";
 import type { LeafRule } from "../src/command/spec.ts";
 import { describe, expect, test } from "vitest";
-import { notebare, prefixish, web, wideish } from "./specs.ts";
+import { duotail, notebare, prefixish, web, wideish } from "./specs.ts";
 
 // The level-line composer: every level's usage line derives from its rules —
 // no level declares one. These pin the composer's edge cases; the renderers
@@ -32,6 +32,32 @@ describe("the usage line derived from the rules", () => {
 
 	test("a bare rule declaring a freeform tail contributes it — the line is not empty", () => {
 		expect(describeCommand(notebare)).toBe("/notebare [-- <message>]");
+		expect(usageLine(notebare, "note")).toBe("Usage: /notebare [-- <message>]");
+	});
+
+	test("a bare rule beside a tail-carrying words rule omits the bare address", () => {
+		expect(describeCommand(duotail)).toBe("/duotail add [-- <message>]");
+	});
+
+	test("usageLine renders a family's usage and a leaf rule's args grammar", () => {
+		expect(usageLine(web, "cookies")).toBe(
+			"Usage: /web cookies list | clear | import [<file>] | export [<file>] | remove <name> | forget <domain>",
+		);
+		expect(usageLine(web, "cookies/remove")).toBe(
+			"Usage: /web cookies remove <name>",
+		);
+		expect(usageLine(web, "on")).toBe("Usage: /web on");
+	});
+
+	test("usageLine rejects malformed paths", () => {
+		// The paths are type-checked (`CommandNodePaths`); resolve's throw stays
+		// as the runtime guard for dynamically built strings, exercised here.
+		// @ts-expect-error — "bogus" is not a rule path of web
+		expect(() => usageLine(web, "bogus")).toThrow();
+		// @ts-expect-error — not a path under cookies
+		expect(() => usageLine(web, "cookies/bogus")).toThrow();
+		// @ts-expect-error — continues past a leaf rule
+		expect(() => usageLine(web, "cookies/remove/extra")).toThrow();
 	});
 
 	test("an omitted freeform label renders the spec default `<free text>`", () => {

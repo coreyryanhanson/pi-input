@@ -69,7 +69,7 @@ accepting the offending token when typed back, and so carries no pointer; past
 three siblings the list is dropped and the sentence points at the level's help
 block. The input-derived detail rides the route per reason — the offending flag
 `token` with its `knownOn` sibling list and the fallback `levelAddress` for
-`unknown-flag`, the missing-value flag `name`, the failed enum `slot`, the
+`unknown-flag`, the missing-value flag `name`, the failed enum `word`, the
 conflicting `names` — so an override never re-derives it from the spec.
 `renderRoute(command, r)` composes the default sentence from that structure; a
 caller overriding the wording per reason renders from the same fields at the
@@ -90,18 +90,23 @@ a word-prefix glyph while it is still being typed, a match choice's offers
 beside them — its fixed words as selector words are, its glyph as a prefix glyph
 is, its options' supplied values under the choice-position timing below — and a
 supplied value an own claim of any sibling's match would claim is not offered,
-regardless of where that sibling is declared. Each rule's offers join in
-declaration order; the level's fallback supplier's values join after every
-rule's offers; the union dedupes first-occurrence-wins. In the common case the
-reserved filter is what keeps a shared word to the spec position — the
-selector-owned supplier word is refused before the union — and the dedupe only
-backstops exempt-slot overlaps.
+regardless of where that sibling is declared. Each rule's own vocabulary joins
+in declaration order; an absorber's supplier values — the fallback supplier's or
+a free-carrying choice's free-option values — join after every rule's own
+offers; the union dedupes first-occurrence-wins. In the common case the reserved
+filter is what keeps a shared word to the spec position — the selector-owned
+supplier word is refused before the union — and the dedupe only backstops
+exempt-slot overlaps.
 
 Declared flags are offered at any flag or empty token — consumed flags
 re-offered, since re-setting a flag is accepted — but a flag another committed
-member of its exclusive set would make refused is not offered. The dead states —
-over-arity, an unrepairable enum mismatch, an incomplete glyph, a committed flag
-the rule rejects — each reduce the popup to `--help` alone.
+member of its exclusive set would make refused is not offered. A `--`-prefixed
+partial is in the engine's flag/help namespace: positional vocabulary and
+suppliers are skipped and only the applicable flags and `--help` are offered,
+while a single-dash partial can carry a glyph owner's supplied values beside
+that tail. The dead states — over-arity, an unrepairable enum mismatch, an
+incomplete glyph, a committed flag the rule rejects — each reduce the popup to
+`--help` alone.
 
 At a choice position the fixed words are offered as they start matching the
 partial — the spec's own vocabulary, never a supplier's — and each glyph
@@ -149,10 +154,11 @@ The separator is exclusive: a `--` token — a quoted `"--"` counts, the tokeniz
 strips quotes — commits the line to a freeform claim, so on a command where no
 rule declares `freeform` the line refuses — `Unknown flag --.` with the
 `unclaimed-tail` reason, at the site where the head terminates (a `--` inside an
-unterminated quote is the exception — it refuses as `unknown-flag`) — instead of
-misrouting or silently dropping the tail. `--help` in the head still wins at
-every tier; a `--help` appearing only after the separator is tail text, and the
-line refuses on such a command.
+unterminated quote is the exception: a recovered standalone `--` refuses as
+`unknown-flag`, while a quote running to the end of the line recovers payload
+words instead) — instead of misrouting or silently dropping the tail. `--help`
+in the head still wins at every tier; a `--help` appearing only after the
+separator is tail text, and the line refuses on such a command.
 
 ### Choice glyph edges
 

@@ -35,9 +35,9 @@ export function expectedFormMessage(site: Site): string {
 	return withPointer(`Expected /${site.form}.`, site.address);
 }
 
-/** The selector-slot refusal: the form, then the offending word. */
-export function enumSlotMessage(site: Site, slot: string): string {
-	return withPointer(`Expected /${site.form}; got "${slot}".`, site.address);
+/** The enum refusal: the form, then the offending word. */
+export function enumWordMessage(site: Site, word: string): string {
+	return withPointer(`Expected /${site.form}; got "${word}".`, site.address);
 }
 
 /** The arity refusal for a completed line that carries too much. */

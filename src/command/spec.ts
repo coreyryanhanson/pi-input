@@ -167,19 +167,26 @@ export function selectorOf(rule: Rule): string | undefined {
 	return undefined;
 }
 
+/** Materialized slot lists, memoized per rule: a match choice materializes a
+ * leading slot and a slotless rule allocates an empty fallback, while the
+ * judge and completer read these accessors per keystroke. `defineCommand`
+ * deep-freezes the spec, so a cached derivation cannot go stale. */
+const slotsCache = new WeakMap<Rule, readonly Slot[]>();
+
 /** The rule's payload slots in binding order: the declared `slots`, with a
  * choice declared as the match materialised as the first slot. The
  * materialised slot is required — the match arm carries no `optional` — and
  * every slot-counting reader reads this accessor, never `slots` directly, so
  * the slot indexes and `args` indexes coincide at either declaration site. */
 export function slotsOf(rule: Rule): readonly Slot[] {
-	if (rule.match.kind === "choice") {
-		return [
-			{ kind: "choice", options: rule.match.options },
-			...(rule.slots ?? []),
-		];
-	}
-	return rule.slots ?? [];
+	const cached = slotsCache.get(rule);
+	if (cached !== undefined) return cached;
+	const slots: readonly Slot[] =
+		rule.match.kind === "choice"
+			? [{ kind: "choice", options: rule.match.options }, ...(rule.slots ?? [])]
+			: (rule.slots ?? []);
+	slotsCache.set(rule, slots);
+	return slots;
 }
 
 /** How many leading slots are required — the payload minimum the judge
@@ -194,17 +201,28 @@ export function requiredPrefix(rule: Rule): number {
 	return count;
 }
 
+/** Choice positions memoized alongside the slot list, for the same reason. */
+const choicesCache = new WeakMap<
+	Rule,
+	readonly { index: number; slot: ChoiceSlot }[]
+>();
+
 /** Every `{ index, slot }` pair over the rule's choices — the declared slot
  * choice and the match form's alike, in position order. The choice-position
  * readers (the judge's enum check and reserved-word exemption, the
  * completion walker's per-choice offers, and the test helpers) read this
  * accessor rather than `slots` (see `slotsOf`), so a rule carrying both
  * sites' choices judges and completes through one list. */
-export function choicesOf(rule: Rule): { index: number; slot: ChoiceSlot }[] {
+export function choicesOf(
+	rule: Rule,
+): readonly { index: number; slot: ChoiceSlot }[] {
+	const cached = choicesCache.get(rule);
+	if (cached !== undefined) return cached;
 	const choices: { index: number; slot: ChoiceSlot }[] = [];
 	for (const [index, slot] of slotsOf(rule).entries()) {
 		if (slot.kind === "choice") choices.push({ index, slot });
 	}
+	choicesCache.set(rule, choices);
 	return choices;
 }
 

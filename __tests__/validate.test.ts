@@ -78,6 +78,25 @@ describe("defineCommand spec validation", () => {
 		options,
 		...extra,
 	});
+	const boolFlag = (name: string, description = "the flag") => ({
+		kind: "bool" as const,
+		name,
+		description,
+	});
+	const valueFlag = (name: string, description = "the flag") => ({
+		kind: "value" as const,
+		name,
+		description,
+	});
+	const setFlag = (
+		label: string,
+		names: readonly string[],
+		description = "the flag",
+	) => ({
+		kind: "set" as const,
+		label,
+		flags: names.map((name) => boolFlag(name, description)),
+	});
 
 	test("a duplicate sibling rule id throws", () => {
 		badSpec(
@@ -321,10 +340,7 @@ describe("defineCommand spec validation", () => {
 							kind: "set",
 							label: "Mode",
 							typo: true,
-							flags: [
-								{ kind: "bool", name: "a", description: "d" },
-								{ kind: "bool", name: "b", description: "d" },
-							],
+							flags: [boolFlag("a", "d"), boolFlag("b", "d")],
 						},
 					],
 					summary: "go",
@@ -367,6 +383,48 @@ describe("defineCommand spec validation", () => {
 		};
 		expect(() => defineCommand(typoMatchField as Command)).toThrow(
 			/declares the choice match field "bareHelp", which no match field reads/,
+		);
+	});
+
+	test("an unknown match, slot, option, or flag kind refuses by name", () => {
+		badSpec(
+			[
+				{
+					id: "go",
+					match: { kind: "bogus" },
+					summary: "go",
+				} as unknown as BadRule,
+			],
+			/unknown match kind "bogus"/,
+		);
+		badSpec(
+			[
+				words({
+					slots: [{ kind: "bogus" }],
+				} as unknown as BadRule),
+			],
+			/unknown slot kind "bogus"/,
+		);
+		badSpec(
+			[
+				words({
+					slots: [
+						{
+							kind: "choice",
+							options: [{ kind: "bogus" }, fixed("b")],
+						},
+					],
+				} as unknown as BadRule),
+			],
+			/unknown option kind "bogus"/,
+		);
+		badSpec(
+			[
+				words({
+					flags: [{ kind: "bogus", name: "q", description: "q" }],
+				} as unknown as BadRule),
+			],
+			/unknown flag kind "bogus"/,
 		);
 	});
 
@@ -606,6 +664,23 @@ describe("defineCommand spec validation", () => {
 			],
 			/one beginning with the other/,
 		);
+		badSpec(
+			[
+				matchChoice([fixed("ab"), fixed("delete")], { id: "pick" }),
+				matchChoice([fixed("on"), glyph("a", "t")], { id: "pick2" }),
+			],
+			/one beginning with the other/,
+		);
+		// A fixed word that does not begin with the sibling glyph never
+		// collides: fixed claims by equality, glyph by prefix.
+		goodSpec([
+			matchChoice([fixed("a"), fixed("b")], { id: "pick" }),
+			matchChoice([fixed("on"), glyph("ab", "t")], { id: "pick2" }),
+		]);
+		goodSpec([
+			matchChoice([fixed("on"), glyph("ab", "t")], { id: "pick2" }),
+			matchChoice([fixed("a"), fixed("b")], { id: "pick" }),
+		]);
 	});
 
 	test("a match choice beside one declared choice slot is accepted, a second declared choice slot throws", () => {
@@ -1082,67 +1157,29 @@ describe("defineCommand spec validation", () => {
 	});
 
 	test("an empty flag name throws", () => {
-		badSpec(
-			[words({ flags: [{ kind: "bool", name: "", description: "the flag" }] })],
-			/empty flag name/,
-		);
+		badSpec([words({ flags: [boolFlag("")] })], /empty flag name/);
 		// The empty-name check precedes the kind branches, so one kind pins it.
 	});
 
 	test("a flag name containing = throws", () => {
-		badSpec(
-			[
-				words({
-					flags: [{ kind: "bool", name: "a=b", description: "the flag" }],
-				}),
-			],
-			/never resolves/,
-		);
+		badSpec([words({ flags: [boolFlag("a=b")] })], /never resolves/);
 	});
 
 	test("a bool flag named help throws", () => {
 		badSpec(
-			[
-				words({
-					flags: [
-						{
-							kind: "bool",
-							name: "help",
-							description: "print help for a topic",
-						},
-					],
-				}),
-			],
+			[words({ flags: [boolFlag("help", "print help for a topic")] })],
 			/unreachable/,
 		);
 		// A value flag named help is reachable: --help=x is not the help token.
-		goodSpec([
-			words({
-				flags: [
-					{
-						kind: "value",
-						name: "help",
-						description: "print help for a topic",
-					},
-				],
-			}),
-		]);
+		goodSpec([words({ flags: [valueFlag("help", "print help for a topic")] })]);
 		// Declared twice, the bool entry's unreachability fires first (entry
 		// order): the bare token is a help request either way.
 		badSpec(
 			[
 				words({
 					flags: [
-						{
-							kind: "bool",
-							name: "help",
-							description: "print help for a topic",
-						},
-						{
-							kind: "value",
-							name: "help",
-							description: "print help for a topic",
-						},
+						boolFlag("help", "print help for a topic"),
+						valueFlag("help", "print help for a topic"),
 					],
 				}),
 			],
@@ -1152,57 +1189,15 @@ describe("defineCommand spec validation", () => {
 
 	test("an exclusive set with fewer than two flags throws", () => {
 		badSpec(
-			[
-				words({
-					flags: [
-						{
-							kind: "set",
-							label: "Only",
-							flags: [
-								{ kind: "bool", name: "solo", description: "the lone member" },
-							],
-						},
-					],
-				}),
-			],
+			[words({ flags: [setFlag("Only", ["solo"], "the lone member")] })],
 			/fewer than two flags/,
 		);
 	});
 
 	test("a flag repeated within one set, or declared by another entry of the same rule, throws", () => {
+		badSpec([words({ flags: [setFlag("Set", ["a", "a"])] })], /twice/);
 		badSpec(
-			[
-				words({
-					flags: [
-						{
-							kind: "set",
-							label: "Set",
-							flags: [
-								{ kind: "bool", name: "a", description: "the flag" },
-								{ kind: "bool", name: "a", description: "the flag" },
-							],
-						},
-					],
-				}),
-			],
-			/twice/,
-		);
-		badSpec(
-			[
-				words({
-					flags: [
-						{ kind: "bool", name: "a", description: "the flag" },
-						{
-							kind: "set",
-							label: "Set",
-							flags: [
-								{ kind: "bool", name: "a", description: "the flag" },
-								{ kind: "bool", name: "b", description: "the flag" },
-							],
-						},
-					],
-				}),
-			],
+			[words({ flags: [boolFlag("a"), setFlag("Set", ["a", "b"])] })],
 			/twice/,
 		);
 	});
@@ -1212,26 +1207,10 @@ describe("defineCommand spec validation", () => {
 
 	test.each<[string, (value: string) => BadRule]>([
 		["a summary", (value) => words({ summary: value })],
-		[
-			"a flag description",
-			(value) =>
-				words({ flags: [{ kind: "bool", name: "x", description: value }] }),
-		],
+		["a flag description", (value) => words({ flags: [boolFlag("x", value)] })],
 		[
 			"an exclusive set label",
-			(value) =>
-				words({
-					flags: [
-						{
-							kind: "set",
-							label: value,
-							flags: [
-								{ kind: "bool", name: "a", description: "the flag" },
-								{ kind: "bool", name: "b", description: "the flag" },
-							],
-						},
-					],
-				}),
+			(value) => words({ flags: [setFlag(value, ["a", "b"])] }),
 		],
 	])("%s that is empty or multi-line throws", (_field, rule) => {
 		badSpec([rule("")], /one line of visible text/);
@@ -1272,10 +1251,7 @@ describe("defineCommand spec validation", () => {
 		const set = (label?: unknown) => ({
 			kind: "set" as const,
 			...(label === undefined ? {} : { label }),
-			flags: [
-				{ kind: "bool" as const, name: "a", description: "the flag" },
-				{ kind: "bool" as const, name: "b", description: "the flag" },
-			],
+			flags: [boolFlag("a"), boolFlag("b")],
 		});
 		badSpec(
 			[words({ flags: [set()] } as unknown as BadRule)],
@@ -1283,6 +1259,10 @@ describe("defineCommand spec validation", () => {
 		);
 		badSpec(
 			[words({ flags: [set(1)] } as unknown as BadRule)],
+			/non-string label/,
+		);
+		badSpec(
+			[words({ freeform: { label: 1 } } as unknown as BadRule)],
 			/non-string label/,
 		);
 	});
@@ -1306,25 +1286,153 @@ describe("defineCommand spec validation", () => {
 		).toThrow(/does not declare a rules array/);
 	});
 
-	test("duplicate summaries across sibling rules declare cleanly", () => {
-		goodSpec([
-			words({ id: "first", summary: "same heading" }),
-			bare({ id: "second", summary: "same heading" }),
-		]);
-	});
-
-	test("a leftover choice-match label is refused as a dead match key, ahead of a missing summary", () => {
-		const labeled = {
-			id: "pick",
-			match: {
-				kind: "choice",
-				label: "pick",
-				options: [fixed("a"), fixed("b")],
-			},
-		} as unknown as BadRule;
+	test("cast-built malformed rules and nested shapes refuse by name", () => {
 		badSpec(
-			[labeled],
-			/declares the choice match field "label", which no match field reads/,
+			[
+				{
+					match: { kind: "words", word: "a" },
+					summary: "a",
+				} as unknown as BadRule,
+			],
+			/rule id must be a string/,
+		);
+		badSpec(
+			[
+				{
+					id: 1,
+					match: { kind: "words", word: "a" },
+					summary: "a",
+				} as unknown as BadRule,
+			],
+			/rule id must be a string/,
+		);
+		badSpec(
+			[{ id: "go", summary: "go" } as unknown as BadRule],
+			/declares no match object/,
+		);
+		badSpec([null as unknown as BadRule], /rule that is not an object/);
+		badSpec(
+			[words({ match: { kind: "words", word: 1 } as unknown as Match })],
+			/selector that is not a string/,
+		);
+		badSpec(
+			[words({ match: { kind: "words" } as unknown as Match })],
+			/selector that is not a string/,
+		);
+		badSpec(
+			[words({ slots: {} } as unknown as BadRule)],
+			/slots that are not a list/,
+		);
+		badSpec(
+			[words({ flags: {} } as unknown as BadRule)],
+			/flags that are not a list/,
+		);
+		badSpec(
+			[
+				words({
+					flags: [{ kind: "set", label: "X", flags: {} }],
+				} as unknown as BadRule),
+			],
+			/set whose flags are not a list/,
+		);
+		badSpec(
+			[words({ slots: [null as unknown as ChoiceSlot] })],
+			/slot that is not an object/,
+		);
+		badSpec(
+			[
+				words({
+					slots: [{ kind: "choice", options: {} }],
+				} as unknown as BadRule),
+			],
+			/choice slot without an options array/,
+		);
+		badSpec(
+			[
+				words({
+					match: { kind: "choice", options: {} } as unknown as Match,
+				}),
+			],
+			/choice match without an options array/,
+		);
+		badSpec(
+			[
+				words({
+					match: { kind: "choice", options: [null] } as unknown as Match,
+				}),
+			],
+			/choice option that is not an object/,
+		);
+		badSpec(
+			[
+				words({
+					slots: [{ kind: "word", name: 1 }],
+				} as unknown as BadRule),
+			],
+			/word slot name that is not a string/,
+		);
+		badSpec(
+			[
+				words({
+					slots: [
+						{
+							kind: "choice",
+							options: [{ kind: "fixed", word: 1 }, fixed("b")],
+						},
+					],
+				} as unknown as BadRule),
+			],
+			/non-string word/,
+		);
+		badSpec(
+			[
+				words({
+					flags: [{ kind: "bool", name: 1, description: "d" }],
+				} as unknown as BadRule),
+			],
+			/non-string name/,
+		);
+		badSpec(
+			[
+				words({
+					flags: [{ kind: "bool", description: "d" }],
+				} as unknown as BadRule),
+			],
+			/without a name/,
+		);
+		badSpec(
+			[words({ flags: [null] } as unknown as BadRule)],
+			/flag entry that is not an object/,
+		);
+		badSpec(
+			[
+				words({
+					flags: [
+						{
+							kind: "set",
+							label: "X",
+							flags: [null, { kind: "bool", name: "b", description: "d" }],
+						},
+					],
+				} as unknown as BadRule),
+			],
+			/flag that is not an object/,
+		);
+		badSpec(
+			[
+				words({
+					freeform: { label: "x", typo: true },
+				} as unknown as BadRule),
+			],
+			/declares the freeform field "typo"/,
+		);
+		badSpec(
+			[words({ freeform: 1 } as unknown as BadRule)],
+			/freeform that is not an object/,
+		);
+		badSpec(
+			[words({ sub: 1 } as unknown as BadRule)],
+			/sub that is not a group object/,
 		);
 	});
 
@@ -1332,24 +1440,7 @@ describe("defineCommand spec validation", () => {
 		badSpec(
 			[
 				words({
-					flags: [
-						{
-							kind: "set",
-							label: "Same",
-							flags: [
-								{ kind: "bool", name: "a", description: "the flag" },
-								{ kind: "bool", name: "b", description: "the flag" },
-							],
-						},
-						{
-							kind: "set",
-							label: "Same",
-							flags: [
-								{ kind: "bool", name: "c", description: "the flag" },
-								{ kind: "bool", name: "d", description: "the flag" },
-							],
-						},
-					],
+					flags: [setFlag("Same", ["a", "b"]), setFlag("Same", ["c", "d"])],
 				}),
 			],
 			/two exclusive sets labelled "Same"/,
@@ -1368,15 +1459,8 @@ describe("defineCommand spec validation", () => {
 		goodSpec([
 			matchChoice([fixed("on"), fixed("off")], {
 				flags: [
-					{ kind: "bool", name: "force", description: "skip the prompt" },
-					{
-						kind: "set",
-						label: "Mode",
-						flags: [
-							{ kind: "bool", name: "a", description: "the flag" },
-							{ kind: "bool", name: "b", description: "the flag" },
-						],
-					},
+					boolFlag("force", "skip the prompt"),
+					setFlag("Mode", ["a", "b"]),
 				],
 			}),
 		]);

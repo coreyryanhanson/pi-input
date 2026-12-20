@@ -1,11 +1,9 @@
 import {
 	defineCommand,
 	defineGroup,
-	route,
 	type Command,
 } from "../src/command/index.ts";
 import { describe, expect, test } from "vitest";
-import { asError, asRun } from "./helpers.ts";
 
 // ---------------------------------------------------------------------------
 // The boundary: defineCommand asserts the spec and returns it as declared —
@@ -46,30 +44,6 @@ describe("defineCommand: the boundary returns the spec as declared", () => {
 			],
 		});
 		expect(spec.rules[0]?.sub).toBe(inner);
-	});
-
-	test("routing reads the declared options: the declared words are the enum", () => {
-		const spec = defineCommand({
-			name: "norm",
-			rules: [
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
-					summary: "go",
-					slots: [
-						{
-							kind: "choice",
-							options: [
-								{ kind: "fixed", word: "on" },
-								{ kind: "fixed", word: "off" },
-							],
-						},
-					],
-				},
-			],
-		});
-		expect(asRun(route(spec, "go on")).args).toEqual(["on"]);
-		expect(asError(route(spec, "go sideways")).reason).toBe("enum");
 	});
 });
 

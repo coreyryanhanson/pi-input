@@ -1,17 +1,8 @@
 /**
- * The renderers derived from the spec: usage, help text, pointers,
- * descriptions, and the route's default rendering. Addresses, form lines,
- * usage lines, pointers and refusals derive from the spec or the typed
- * match, so the rendered address and grammar cannot diverge from what
- * routing accepts; summaries, details, notes and flag descriptions are
- * caller-owned prose.
- *
- * `helpText` renders the block grammar — every chat-rendered help page is
- * blocks of one grammar derived from the spec (a leaf's page, a family's
- * page, an empty level's collapsed floor). The collapsed projections (`usageLine`,
- * `describeCommand`) are the constrained-context renderings of the same
- * forms, composed through the same derivation accessors so they cannot
- * drift.
+ * Renderers derived from the spec: usage, help text, pointers, descriptions
+ * and default notices. Every rendered address and grammar composes through
+ * the shared derivation accessors, so help cannot diverge from routing;
+ * summaries, details, notes and flag descriptions are caller-owned prose.
  */
 
 import { addressOf, formOf, levelFormOf } from "./derive.ts";
@@ -51,7 +42,8 @@ export interface HelpWording {
 
 /** The default tail sentence, teaching the contract in the reader's terms —
  * deliberately eliding the parser's edge cases, which stay documented in
- * the root README's tail section for the package's integrators. */
+ * `src/command/README.md`'s Freeform tail section for the package's
+ * integrators. */
 export const DEFAULT_TAIL = "everything after `--` is treated as plain text.";
 
 /** The default footer line, closing every help page — the hint's `any`
@@ -89,7 +81,7 @@ function resolve(command: Command, path: string | undefined): ResolvedPath {
 		const rule = level.rules.find((r) => r.id === id);
 		if (rule === undefined) {
 			throw new Error(
-				`pi-input/command (${command.name}): help path "${path}" has no rule "${id}" under /${levelAddr}`,
+				`pi-input/command (${command.name}): path "${path}" has no rule "${id}" under /${levelAddr}`,
 			);
 		}
 		if (rule.sub) {
@@ -98,7 +90,7 @@ function resolve(command: Command, path: string | undefined): ResolvedPath {
 		} else {
 			if (i < ids.length - 1) {
 				throw new Error(
-					`pi-input/command (${command.name}): help path "${path}" continues past leaf rule "${id}"`,
+					`pi-input/command (${command.name}): path "${path}" continues past leaf rule "${id}"`,
 				);
 			}
 			const address = addressOf(rule, levelAddr);
@@ -208,17 +200,14 @@ function levelPage(
 		...level.rules.filter((rule) => rule.match.kind === "bare"),
 		...level.rules.filter((rule) => rule.match.kind !== "bare"),
 	];
-	if (ordered.length === 0) {
-		const lines = [`Usage: /${levelFormOf(level, levelAddr)}`];
-		if (level.notes !== undefined && level.notes.length > 0)
-			lines.push("", ...level.notes);
-		close(lines, wording);
-		return lines.join("\n");
-	}
 	const lines: string[] = [];
-	for (const [index, rule] of ordered.entries()) {
-		if (index > 0) lines.push("");
-		lines.push(...blockLines(rule, levelAddr, wording, false));
+	if (ordered.length === 0) {
+		lines.push(`Usage: /${levelFormOf(level, levelAddr)}`);
+	} else {
+		for (const [index, rule] of ordered.entries()) {
+			if (index > 0) lines.push("");
+			lines.push(...blockLines(rule, levelAddr, wording, false));
+		}
 	}
 	if (level.notes !== undefined && level.notes.length > 0)
 		lines.push("", ...level.notes);

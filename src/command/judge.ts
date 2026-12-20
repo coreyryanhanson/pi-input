@@ -1,20 +1,13 @@
 /**
- * The run-a-rule judge shared by routing and completion: the one verdict
- * both consumers read in the same order (`verdict` — positional judgment,
- * with flag rejection outranking the pending state only), the
- * reserved-word vocabulary it exposes (`reservedLiterals`) and the
- * exemption it applies internally, and the offer test the completer reads
- * (`acceptsWord`). Flag resolution and the flag-acceptance probing the
- * unknown-flag sentence reads live in `flags.ts`; the router and the
- * completion walker read the same verdict and the same flag home, so they
- * cannot drift. It sees structure only — the raw line was already split and
- * classified by `line.ts`; reasons are codes, and the sentences live in
- * `messages.ts`.
+ * The run-a-rule judge shared by routing and completion: positional judgment,
+ * reserved-word vocabulary and exemption, and the offer test. Flag resolution
+ * lives in `flags.ts`; reasons are codes and the sentences live in `messages.ts`.
  */
 
 import { resolveFlags } from "./flags.ts";
 import {
 	choicesOf,
+	claimsFixedOrGlyph,
 	classifyOption,
 	glyphOptionOf,
 	requiredPrefix,
@@ -28,10 +21,11 @@ import type { Flags, Rejection } from "./route.ts";
 /** The judge's refusal states: `pending` is an error if the line stopped
  * here but live for completion — the user can still type the missing word —
  * and `dead` states no continuation repairs, carrying the shared `Rejection`
- * payload whole. The pending set is `missing` alone: a choice mismatch is
- * always `dead("enum")` and over-supply always `dead("arity")`. */
+ * payload whole. The pending arm carries no reason: the router promotes it
+ * to the `missing` refusal. A choice mismatch is always `dead("enum")` and
+ * over-supply always `dead("arity")`. */
 type Refusal =
-	| { kind: "pending"; args: string[]; reason: "missing" }
+	| { kind: "pending"; args: string[] }
 	| ({ kind: "dead" } & Rejection);
 
 /** The positional verdict for a rule and a committed payload — the judge
@@ -46,17 +40,14 @@ type Judgment = Refusal | { kind: "run"; args: string[] };
  * slot is never handler data, so every selector word and fixed choice word
  * is reserved whether or not a sibling owns it at the level's first token.
  * Takes the command root — a nested group would derive a partial vocabulary
- * and under-refuse. The router refuses a reserved word captured in a
- * positional slot against this full vocabulary; your write gate owns
- * creation-time exclusion beyond it.
+ * and under-refuse.
  *
- * Memoized per command root: the router calls this per routed line and the
- * completion walker once per registration — one walk serves both lifetimes.
- * The spec is deep-frozen at definition (`define.ts`), so a declared
- * command's cache cannot go stale. */
+ * Memoized per command root: the spec is deep-frozen at definition
+ * (`define.ts`), so the cache cannot go stale. */
 const reservedCache = new WeakMap<Command, ReadonlySet<string>>();
 
-export function reservedLiterals(command: Command): ReadonlySet<string> {
+/** Internal cached form read by routing and completion. */
+export function reservedVocabulary(command: Command): ReadonlySet<string> {
 	const cached = reservedCache.get(command);
 	if (cached !== undefined) return cached;
 	const literals = new Set<string>();
@@ -81,6 +72,11 @@ export function reservedLiterals(command: Command): ReadonlySet<string> {
 	return literals;
 }
 
+/** Public vocabulary snapshot; callers cannot mutate the cache. */
+export function reservedLiterals(command: Command): ReadonlySet<string> {
+	return new Set(reservedVocabulary(command));
+}
+
 /** Whether the word at `index` is exempt from the reserved-word refusal —
  * the two structural exemptions the judge applies: a word-prefix rule's
  * stripped first word (the glyph claims the rule, so it can never be
@@ -100,8 +96,7 @@ function reservedExempt(rule: Rule, index: number, word: string): boolean {
 	if (!choice.slot.options.some((option) => option.kind === "free")) {
 		return true;
 	}
-	const filled = classifyOption(word, choice.slot.options);
-	return filled !== undefined && filled.option.kind !== "free";
+	return claimsFixedOrGlyph(word, choice.slot.options);
 }
 
 function judge(
@@ -156,7 +151,7 @@ function judge(
 	// The required prefix is the args minimum: an unfilled required slot
 	// stays repairable while the line may continue — pending, not dead.
 	if (args.length < requiredPrefix(rule)) {
-		return { kind: "pending", args, reason: "missing" };
+		return { kind: "pending", args };
 	}
 	// Each choice position's word, once present, must fill one of the
 	// choice's options; a mismatch is dead — no continuation repairs a

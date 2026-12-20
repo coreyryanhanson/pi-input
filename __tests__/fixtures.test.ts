@@ -1,20 +1,16 @@
 /**
- * Migration sketches and cross-family scenario fixtures: the consumer grammars
- * are sketched as specs and asserted against the actual routes and help output
- * so their structural and completion wiring stays pinned until each consumer
- * migrates. Sources:
+ * Cross-family scenario fixtures: consumer-shaped grammars asserted against
+ * routes and help output, pinning structural and completion wiring.
  *
- * - `/api` sketch from pi-lean-host `core/api-toggle.ts`,
- *   `core/secrets-command.ts`, `core/verify-command.ts`,
- *   `core/delete-command.ts` and `core/oauth-command.ts`. The
- *   `--code`/`--redirect-uri` names the plain arm
- *   and `init` share are the stress case for per-rule flag resolution.
- * - `/web` sketch from pi-lean-portal (the toggle ladder, `profile`).
- * - `/kb` sketch from gnubrain (the merged toggle arms).
+ * - `/api` exercises per-rule flag resolution (the `--code`/`--redirect-uri`
+ *   names the plain arm and `init` share), optional slots, fallbacks and
+ *   multi-word inputs.
+ * - `/web` exercises the fixed-word toggle ladder (a choice declared as the
+ *   match) and the `profile` mutator and bulk choice rules.
+ * - `/kb` exercises the merged `<name> on|off` / `all on|off` toggle.
  *
  * Engine fixtures live in `specs.ts` and are exercised by the completion
- * suites; the sketches and scenario fixtures below pin consumer-shaped
- * grammars.
+ * suites; the fixtures below pin consumer-shaped grammars.
  *
  * Wording the specs force: value flags are `--flag=value` everywhere, `help`
  * is payload rather than an alias, and unknown-subcommand/misuse input
@@ -67,13 +63,13 @@ const INIT_FLAG_LINES = INIT_FLAGS.map(
 );
 
 // ---------------------------------------------------------------------------
-// /api — host migration sketch
+// /api — scenario fixture
 // ---------------------------------------------------------------------------
 
-// oauth-command.ts: bare /api oauth lists the token store; init carries the
-// ten INIT_FLAG_NAMES value flags; the plain arm's fallback takes
-// <domain> [grant] (the grant qualifier is a second positional) with
-// --status/--refresh/--revoke bools and --code/--redirect-uri values.
+// bare /api oauth lists the token store; init carries the ten value flags;
+// the plain arm's fallback takes <domain> [grant] (the grant qualifier is a
+// second positional) with --status/--refresh/--revoke bools and
+// --code/--redirect-uri values.
 const oauth = defineGroup({
 	rules: [
 		{
@@ -155,9 +151,9 @@ const oauth = defineGroup({
 	],
 });
 
-// api-toggle.ts: bare /api bootstrap shows the info-level usage block; the
-// unknown mode is the fallback echo arm; the oauth rule carries two required
-// word slots (<domain>, <spec>), so a spec containing spaces must be quoted.
+// bare /api bootstrap shows the info-level usage block; the unknown mode is
+// the fallback echo arm; the oauth rule carries two required word slots
+// (<domain>, <spec>), so a spec containing spaces must be quoted.
 const bootstrap = defineGroup({
 	rules: [
 		{
@@ -183,12 +179,9 @@ const bootstrap = defineGroup({
 	],
 });
 
-// api-toggle.ts: measured arities — on/off/learn/status zero-arity
-// (NO_ARG_SUBS), helpers [<domain>] (helpers-command.ts), secrets
-// [<domain>] [<name>] with --delete (secrets-command.ts), verify <domain>
-// [<guide>] with --force (verify-command.ts), delete <domain> [<guide>]
-// (delete-command.ts); the default arm is a declared terminal fallback
-// (api-toggle.ts).
+// Arities — on/off/learn/status zero-arity, helpers [<domain>], secrets
+// [<domain>] [<name>] with --delete, verify <domain> [<guide>] with --force,
+// delete <domain> [<guide>]; the default arm is a declared terminal fallback.
 const api = defineCommand({
 	name: "api",
 	rules: [
@@ -327,7 +320,7 @@ describe("fixture /api: routes", () => {
 			// `help` is payload, not an alias (a domain named help).
 			["secrets help", { kind: "run", args: ["help"] }],
 			// --delete without a domain still runs; the handler owns the usage
-			// error (secrets-command.ts).
+			// error.
 			[
 				"secrets --delete",
 				{ kind: "run", args: [], flags: new Map([["delete", true]]) },
@@ -1041,19 +1034,16 @@ describe("argumentCompletions: the pi contract, type-pinned", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Migration sketches: the choice declared as the match. Sources are the
-// pre-migration consumers:
+// Match-choice fixtures: the choice declared as the match.
 //
-// - `/web` sketch from pi-lean-portal `browser-toggle.ts` — the
-//   `<on | off | learn>` toggle ladder, every option a fixed word, the choice
-//   declared as the match.
-// - `/web profile` sketch from pi-lean-portal `browser-profile.ts` — the
-//   `<create | clear | delete> <name>` mutators and the
+// - `/web` — the `<on | off | learn>` toggle ladder, every option a fixed
+//   word, the choice declared as the match.
+// - `/web profile` — the `<create | clear | delete> <name>` mutators and the
 //   `<clear-all | prune> [--confirm]` bulk pair, fixed options sharing the
 //   grammar after the choice ("clear" and "clear-all" the reachable prefix
 //   pair the fixed-word equality claiming leaves alone).
-// - `/kb` sketch from gnubrain `kbCommand.ts` — the `<name> on|off` /
-//   `all on|off` merge into `<<all | <name>> on | off>`.
+// - `/kb` — the `<name> on|off` / `all on|off` merge into
+//   `<<all | <name>> on | off>`.
 // ---------------------------------------------------------------------------
 
 const webLadder = defineCommand({

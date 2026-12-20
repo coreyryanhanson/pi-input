@@ -66,8 +66,8 @@ interface Scan {
 /**
  * Lex a raw argument string into spanned tokens plus the tail state at the
  * raw end. The grammar — quoting, escaping, the recovery of unterminated
- * quotes — is documented in the root README's Tokenizer grammar section and pinned by
- * the fixture table in `parse.test.ts`.
+ * quotes — is documented in `src/command/README.md`'s Tokenizer grammar
+ * section and pinned by the fixture table in `parse.test.ts`.
  */
 export function scan(raw: string): Scan {
 	const tokens: SpanToken[] = [];

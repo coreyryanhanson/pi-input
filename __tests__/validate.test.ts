@@ -5,7 +5,6 @@ import {
 	glyph,
 	type ChoiceSlot,
 	type Command,
-	type Group,
 	type Match,
 	type Rule,
 } from "../src/command/index.ts";
@@ -231,54 +230,44 @@ describe("defineCommand spec validation", () => {
 		).toThrow(/command name must be a string/);
 	});
 
-	test("a group-level field no group reads throws", () => {
-		const typo = { name: "bad", rules: [], note: ["n"] };
-		expect(() => defineCommand(typo as Command)).toThrow(
-			/declares "note", which no group field reads/,
-		);
-		const typoGroup = { rules: [], note: ["n"] };
-		// defineGroup is a pure identity: the attaching defineCommand validates
-		// the tree once, with the group's route path.
+	test("a root field no group reads throws", () => {
 		expect(() =>
-			defineCommand({
-				name: "bad",
-				rules: [
-					{
-						id: "go",
-						match: { kind: "words", word: "go" },
-						sub: typoGroup as Group,
-						summary: "go",
-					},
-				],
-			} as Command),
+			defineCommand({ name: "bad", rules: [], note: ["n"] } as Command),
 		).toThrow(/declares "note", which no group field reads/);
 		// The usage line derives from the rules, so the field is undeclarable.
 		expect(() =>
 			defineCommand({ name: "bad", usage: "x", rules: [] } as Command),
 		).toThrow(/declares "usage", which no group field reads/);
-		const typoSub = {
-			name: "bad",
-			rules: [
+	});
+
+	// defineGroup is a pure identity: the attaching defineCommand validates the
+	// tree once, with the group's route path.
+	test.each<[label: string, rules: BadRule[], pattern: RegExp]>([
+		[
+			"a note on a nested group",
+			[
+				words({
+					sub: { rules: [], note: ["n"] },
+				} as unknown as BadRule),
+			],
+			/declares "note", which no group field reads/,
+		],
+		[
+			"a descriptions field on a nested group",
+			[
 				{
 					id: "go",
 					match: { kind: "words", word: "go" },
 					sub: { rules: [], descriptions: ["n"] },
 					summary: "go",
-				},
+				} as unknown as BadRule,
 			],
-		};
-		expect(() => defineCommand(typoSub as Command)).toThrow(
 			/declares "descriptions", which no group field reads/,
-		);
-	});
-
-	test("a slot-level field no slot reads throws", () => {
-		const typoChoice = {
-			name: "bad",
-			rules: [
-				{
-					id: "pick",
-					match: { kind: "words", word: "pick" },
+		],
+		[
+			"a slot field",
+			[
+				words({
 					slots: [
 						{
 							kind: "choice",
@@ -286,55 +275,37 @@ describe("defineCommand spec validation", () => {
 							barehel: true,
 						},
 					],
-					summary: "pick",
-				},
+				} as unknown as BadRule),
 			],
-		};
-		expect(() => defineCommand(typoChoice as Command)).toThrow(
 			/declares the choice slot field "barehel", which no slot field reads/,
-		);
-	});
-
-	test("option-, flag- and set-level fields no reader reads throw", () => {
-		const typoOption = {
-			name: "bad",
-			rules: [
-				{
-					id: "pick",
-					match: { kind: "words", word: "pick" },
+		],
+		[
+			"an option field",
+			[
+				words({
 					slots: [
 						{
 							kind: "choice",
 							options: [{ kind: "fixed", word: "a", typo: true }, fixed("b")],
 						},
 					],
-					summary: "pick",
-				},
+				} as unknown as BadRule),
 			],
-		};
-		expect(() => defineCommand(typoOption as unknown as Command)).toThrow(
 			/declares the fixed option field "typo", which no option field reads/,
-		);
-		const typoFlag = {
-			name: "bad",
-			rules: [
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
+		],
+		[
+			"a flag field",
+			[
+				words({
 					flags: [{ kind: "bool", name: "x", description: "d", typo: true }],
-					summary: "go",
-				},
+				} as unknown as BadRule),
 			],
-		};
-		expect(() => defineCommand(typoFlag as unknown as Command)).toThrow(
 			/declares the bool flag field "typo", which no flag field reads/,
-		);
-		const typoSet = {
-			name: "bad",
-			rules: [
-				{
-					id: "go",
-					match: { kind: "words", word: "go" },
+		],
+		[
+			"a set field",
+			[
+				words({
 					flags: [
 						{
 							kind: "set",
@@ -343,33 +314,25 @@ describe("defineCommand spec validation", () => {
 							flags: [boolFlag("a", "d"), boolFlag("b", "d")],
 						},
 					],
-					summary: "go",
-				},
+				} as unknown as BadRule),
 			],
-		};
-		expect(() => defineCommand(typoSet as unknown as Command)).toThrow(
 			/declares the set field "typo", which no set field reads/,
-		);
-	});
-
-	test("a rule-level or match-level field no rule reads throws", () => {
-		const typoFreeform = {
-			name: "bad",
-			rules: [
+		],
+		[
+			"a rule field",
+			[
 				{
 					id: "pick",
 					match: { kind: "words", word: "pick" },
 					freeForm: { label: "x" },
 					summary: "pick",
-				},
+				} as unknown as BadRule,
 			],
-		};
-		expect(() => defineCommand(typoFreeform as Command)).toThrow(
 			/declares the rule field "freeForm", which no leaf rule field reads/,
-		);
-		const typoMatchField = {
-			name: "bad",
-			rules: [
+		],
+		[
+			"a match field",
+			[
 				{
 					id: "pick",
 					match: {
@@ -378,16 +341,12 @@ describe("defineCommand spec validation", () => {
 						bareHelp: true,
 					},
 					summary: "pick",
-				},
+				} as unknown as BadRule,
 			],
-		};
-		expect(() => defineCommand(typoMatchField as Command)).toThrow(
 			/declares the choice match field "bareHelp", which no match field reads/,
-		);
-	});
-
-	test("an unknown match, slot, option, or flag kind refuses by name", () => {
-		badSpec(
+		],
+		[
+			"an unknown match kind",
 			[
 				{
 					id: "go",
@@ -396,16 +355,14 @@ describe("defineCommand spec validation", () => {
 				} as unknown as BadRule,
 			],
 			/unknown match kind "bogus"/,
-		);
-		badSpec(
-			[
-				words({
-					slots: [{ kind: "bogus" }],
-				} as unknown as BadRule),
-			],
+		],
+		[
+			"an unknown slot kind",
+			[words({ slots: [{ kind: "bogus" }] } as unknown as BadRule)],
 			/unknown slot kind "bogus"/,
-		);
-		badSpec(
+		],
+		[
+			"an unknown option kind",
 			[
 				words({
 					slots: [
@@ -417,31 +374,37 @@ describe("defineCommand spec validation", () => {
 				} as unknown as BadRule),
 			],
 			/unknown option kind "bogus"/,
-		);
-		badSpec(
+		],
+		[
+			"an unknown flag kind",
 			[
 				words({
 					flags: [{ kind: "bogus", name: "q", description: "q" }],
 				} as unknown as BadRule),
 			],
 			/unknown flag kind "bogus"/,
-		);
-	});
-
-	test("a role-forbidden field on a cast-built rule throws", () => {
-		badSpec(
+		],
+		[
+			"a bare rule declaring slots",
 			[bare({ slots: [{ kind: "word", name: "x" }] })],
 			/declares the rule field "slots", which no bare rule field reads/,
-		);
-		badSpec(
+		],
+		[
+			"a sub rule declaring slots",
 			[words({ sub: { rules: [] }, slots: [] })],
 			/declares the rule field "slots", which no sub rule field reads/,
-		);
-		badSpec(
+		],
+		[
+			"a sub rule declaring freeform",
 			[words({ sub: { rules: [] }, freeform: {} })],
 			/declares the rule field "freeform", which no sub rule field reads/,
-		);
-	});
+		],
+	])(
+		"a dead field, unknown kind or role-forbidden field throws: %s",
+		(_label, rules, pattern) => {
+			badSpec(rules, pattern);
+		},
+	);
 
 	test("a role-forbidden field left explicitly undefined declares cleanly", () => {
 		const subWithUndefined = {
@@ -1161,6 +1124,10 @@ describe("defineCommand spec validation", () => {
 		// The empty-name check precedes the kind branches, so one kind pins it.
 	});
 
+	test("a flag name containing whitespace throws", () => {
+		badSpec([words({ flags: [boolFlag("a b")] })], /whitespace/);
+	});
+
 	test("a flag name containing = throws", () => {
 		badSpec([words({ flags: [boolFlag("a=b")] })], /never resolves/);
 	});
@@ -1267,6 +1234,31 @@ describe("defineCommand spec validation", () => {
 		);
 	});
 
+	test("details and notes must be lists of strings", () => {
+		badSpec(
+			[words({ details: "not a list" } as unknown as BadRule)],
+			/details .*list of strings/,
+		);
+		badSpec(
+			[words({ details: ["ok", 1] } as unknown as BadRule)],
+			/details .*list of strings/,
+		);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				rules: [],
+				notes: "not a list",
+			} as unknown as Command),
+		).toThrow(/notes .*list of strings/);
+		expect(() =>
+			defineCommand({
+				name: "bad",
+				rules: [],
+				notes: ["ok", 1],
+			} as unknown as Command),
+		).toThrow(/notes .*list of strings/);
+	});
+
 	test("a group without a rules array refuses by name", () => {
 		expect(() => defineCommand({ name: "bad" } as unknown as Command)).toThrow(
 			/does not declare a rules array/,
@@ -1337,6 +1329,15 @@ describe("defineCommand spec validation", () => {
 		);
 		badSpec(
 			[words({ slots: [null as unknown as ChoiceSlot] })],
+			/slot that is not an object/,
+		);
+		badSpec(
+			[
+				words({
+					bareHelp: true,
+					slots: [null as unknown as ChoiceSlot],
+				}),
+			],
 			/slot that is not an object/,
 		);
 		badSpec(

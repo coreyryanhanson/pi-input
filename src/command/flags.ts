@@ -1,18 +1,11 @@
 /**
- * The flag grammar and its two directions, the one home the judge, the
- * router and the completion walker read: how a flag token names itself
- * (`flagNameOf`), how a rule's collected tokens resolve or refuse
- * (`resolveFlags`, probed whole-line by `acceptsFlags`), which sibling
- * addresses re-route with a token typed back (`knownOnFor`), and what the
- * popup offers (`flagCandidates`) with the committed members it suppresses
- * by (`flagNamesOf`). The exclusive-set rule is one predicate (`setClash`)
- * both directions read, so an offer never advertises a line the router
- * refuses. It sees structure only — reasons are codes, and the sentences
- * live in `messages.ts`.
+ * Flag token classification and resolution shared by routing, completion and
+ * the judge. The exclusive-set predicate (`setClash`) is read in both
+ * directions, so an offer never advertises a line the router refuses. Reasons
+ * are codes; the sentences live in `messages.ts`.
  */
 
 import { addressOf } from "./derive.ts";
-import type { CompletionCandidate } from "./emit.ts";
 import { claimerOf, type Level } from "./matching.ts";
 import type { Flags, Rejection } from "./route.ts";
 import {
@@ -41,22 +34,12 @@ export function flagNameOf(token: string): string {
 	return eq === -1 ? token.slice(2) : token.slice(2, eq);
 }
 
-/** The names the raw flag tokens carry (`--a=b` names `a`) — the committed
- * names the offer suppression reads. */
-export function flagNamesOf(flagTokens: readonly string[]): Set<string> {
-	const names = new Set<string>();
-	for (const token of flagTokens) {
-		names.add(flagNameOf(token));
-	}
-	return names;
-}
-
 /** The committed members of a set entry, in declared order — the one
  * spelling of the exclusive-set rule both directions read: a resolution
  * refuses when two or more ride the line, and the offer suppresses a member
  * whose committed sibling would refuse the line. The same flag twice is no
  * conflict (the caller's committed names deduplicate). */
-function setClash(
+export function setClash(
 	entry: Extract<FlagEntry, { kind: "set" }>,
 	committed: ReadonlySet<string>,
 ): string[] {
@@ -169,35 +152,4 @@ export function knownOnFor(level: Level, token: string): string[] {
 	return flagAcceptors(level.command, token).map((rule) =>
 		addressOf(rule, level.addr),
 	);
-}
-
-/** The rule's declared flags as candidates, entries in declared order: bools
- * as `--name`, value flags as `--name=` — pi's grammar has no space-separated
- * flag values, so the `=` is mandatory and the candidate ends at it,
- * mid-token. A flag that another committed member of its exclusive set would
- * make refused is not offered; the rule's other candidates are unaffected —
- * the same flag again is no conflict, so a committed member stays offered. */
-export function flagCandidates(
-	flags: readonly FlagEntry[] | undefined,
-	committed: ReadonlySet<string>,
-): CompletionCandidate[] {
-	if (flags === undefined) return [];
-	const candidates: CompletionCandidate[] = [];
-	for (const entry of flags) {
-		const members = flagsOf(entry);
-		for (const flag of members) {
-			if (
-				entry.kind === "set" &&
-				setClash(entry, committed).some((name) => name !== flag.name)
-			) {
-				continue;
-			}
-			candidates.push(
-				flag.kind === "bool"
-					? { word: `--${flag.name}` }
-					: { word: `--${flag.name}=`, openEnded: true },
-			);
-		}
-	}
-	return candidates;
 }

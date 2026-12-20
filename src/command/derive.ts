@@ -60,9 +60,8 @@ function renderSlot(slot: Slot): string {
 function grammarOf(rule: Rule): string {
 	const rendered = slotsOf(rule).map(renderSlot);
 	if (rule.match.kind === "word-prefix") {
-		// Slot 0 is required by validation; the forced empty-guard returns "",
-		// which lets formOf fall back to the bare address instead of
-		// repeating the prefix the address already ends in.
+		// Slot 0 is required by validation; the guard returns an empty grammar
+		// rather than a stray glyph if a cast-built spec omits it.
 		const head = rendered[0];
 		if (head === undefined) return "";
 		return [rule.match.prefix + head, ...rendered.slice(1)].join(" ");
@@ -72,8 +71,8 @@ function grammarOf(rule: Rule): string {
 
 /** The rule's own grammar, without the level's address: a words rule's
  * selector word, then the slot grammar. A word-prefix rule's grammar begins
- * with the glyph itself (`+<toolset>`), so it stands alone and the address's
- * copy of the glyph is not repeated. */
+ * with the glyph itself (`+<toolset>`) and stands alone as the rule's
+ * selector plus grammar. */
 function selectorAndGrammarOf(rule: Rule): string {
 	const head = rule.match.kind === "words" ? rule.match.word : "";
 	return joinParts(head, grammarOf(rule));

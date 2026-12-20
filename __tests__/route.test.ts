@@ -597,10 +597,6 @@ describe("optionOf", () => {
 	});
 });
 
-// The structured classifier the route shares: the option object itself plus
-// the value after the option's claim, and the glyph test alone for partial
-// tokens the full order must not classify.
-
 describe("route: the bare-input help setting", () => {
 	test("truly bare input renders the rule's own help block", () => {
 		const r = asHelp(route(soloCmd, "solo"));
@@ -1108,6 +1104,13 @@ describe("reservedLiterals", () => {
 		]) {
 			expect(literals.has(literal)).toBe(true);
 		}
+	});
+
+	test("returns a copy, so caller mutation cannot poison routing", () => {
+		const literals = reservedLiterals(tboxish) as Set<string>;
+		literals.add("not-reserved");
+		expect(reservedLiterals(tboxish).has("not-reserved")).toBe(false);
+		expect(route(tboxish, "not-reserved on").kind).toBe("run");
 	});
 });
 

@@ -26,89 +26,119 @@ import {
 	requiredPrefix,
 	selectorOf,
 	slotsOf,
+	type BareRule,
 	type ChoiceOption,
 	type ChoiceSlot,
 	type Command,
 	type Flag,
 	type FlagEntry,
 	type Group,
+	type LeafRule,
 	type Match,
 	type Rule,
 	type Slot,
+	type SubRule,
 } from "./spec.ts";
+
+/** A per-kind field table whose keys are checked against each arm's declared
+ * fields at compile time: adding a spec field without updating its table
+ * fails here. */
+type KindFields<T extends { kind: string }> = {
+	[K in T["kind"]]: Record<keyof Extract<T, { kind: K }>, true>;
+};
 
 /** The fields each slot kind reads; any other declared field would be
  * silently ignored at run time. The type system cannot see a misspelled
  * field name, so the declared keys are checked at run time. */
-const SLOT_KEYS = {
-	word: new Set(["kind", "name", "optional"]),
-	choice: new Set(["kind", "options", "optional"]),
-} satisfies Record<"word" | "choice", ReadonlySet<string>>;
+const SLOT_KEYS: KindFields<Slot> = {
+	word: { kind: true, name: true, optional: true },
+	choice: { kind: true, options: true, optional: true },
+};
 
 /** The fields each choice option kind reads. */
-const OPTION_KEYS = {
-	fixed: new Set(["kind", "word"]),
-	free: new Set(["kind", "name"]),
-	glyph: new Set(["kind", "glyph", "name"]),
-} satisfies Record<ChoiceOption["kind"], ReadonlySet<string>>;
+const OPTION_KEYS: KindFields<ChoiceOption> = {
+	fixed: { kind: true, word: true },
+	free: { kind: true, name: true },
+	glyph: { kind: true, glyph: true, name: true },
+};
 
 /** The fields each flag kind reads. */
-const FLAG_KEYS = {
-	bool: new Set(["kind", "name", "description"]),
-	value: new Set(["kind", "name", "description"]),
-} satisfies Record<"bool" | "value", ReadonlySet<string>>;
+const FLAG_KEYS: KindFields<Flag> = {
+	bool: { kind: true, name: true, description: true },
+	value: { kind: true, name: true, description: true },
+};
 
 /** The fields an exclusive set entry reads. */
-const SET_KEYS = new Set(["kind", "label", "flags"]);
+const SET_KEYS: Record<keyof Extract<FlagEntry, { kind: "set" }>, true> = {
+	kind: true,
+	label: true,
+	flags: true,
+};
 
 /** The fields a freeform declaration reads. */
-const FREE_KEYS = new Set(["label"]);
-
-/** The fields each rule role reads; any other declared field would be
- * silently ignored at run time. The arms are disjoint on `sub` and the bare
- * match, so the run-time key check derives the role and holds a cast-built
- * rule to the same arm the type system enforces at authoring sites. */
-const SUB_KEYS = new Set(["id", "match", "summary", "sub"]);
-const BARE_KEYS = new Set([
-	"id",
-	"match",
-	"summary",
-	"details",
-	"flags",
-	"freeform",
-]);
-const LEAF_KEYS = new Set([...BARE_KEYS, "slots", "bareHelp"]);
-
-/** Every known rule field, so an unknown misspelling stays refused even when
- * its value is undefined. */
-const RULE_KEYS = new Set([...SUB_KEYS, ...LEAF_KEYS]);
+const FREE_KEYS: Record<keyof NonNullable<BareRule["freeform"]>, true> = {
+	label: true,
+};
 
 type RuleRole = "sub" | "bare" | "leaf";
+
+/** The fields each rule role reads, keyed by field so a new field on any rule
+ * arm cannot be omitted from the role tables at compile time. */
+const RULE_FIELDS: Record<
+	keyof SubRule | keyof BareRule | keyof LeafRule,
+	readonly RuleRole[]
+> = {
+	id: ["sub", "bare", "leaf"],
+	match: ["sub", "bare", "leaf"],
+	summary: ["sub", "bare", "leaf"],
+	sub: ["sub"],
+	slots: ["leaf"],
+	bareHelp: ["leaf"],
+	details: ["bare", "leaf"],
+	flags: ["bare", "leaf"],
+	freeform: ["bare", "leaf"],
+};
+
+function roleFields(role: RuleRole): Record<string, true> {
+	const fields: Record<string, true> = {};
+	for (const [key, roles] of Object.entries(RULE_FIELDS)) {
+		if (roles.includes(role)) fields[key] = true;
+	}
+	return fields;
+}
+
+const RULE_FIELDS_BY_ROLE: Record<RuleRole, Record<string, true>> = {
+	sub: roleFields("sub"),
+	bare: roleFields("bare"),
+	leaf: roleFields("leaf"),
+};
 
 /** The rule's role and the fields it reads. `checkSubRule` refuses `sub` on
  * a non-words match before this check runs, so the role discriminant is
  * settled. */
 function ruleKeysOf(rule: Rule): {
 	role: RuleRole;
-	keys: ReadonlySet<string>;
+	keys: Readonly<Record<string, true>>;
 } {
-	if (rule.sub !== undefined) return { role: "sub", keys: SUB_KEYS };
-	if (rule.match.kind === "bare") return { role: "bare", keys: BARE_KEYS };
-	return { role: "leaf", keys: LEAF_KEYS };
+	if (rule.sub !== undefined)
+		return { role: "sub", keys: RULE_FIELDS_BY_ROLE.sub };
+	if (rule.match.kind === "bare")
+		return { role: "bare", keys: RULE_FIELDS_BY_ROLE.bare };
+	return { role: "leaf", keys: RULE_FIELDS_BY_ROLE.leaf };
 }
 
 /** The fields each match kind reads. */
-const MATCH_KEYS = {
-	words: new Set(["kind", "word"]),
-	"word-prefix": new Set(["kind", "prefix"]),
-	choice: new Set(["kind", "options"]),
-	fallback: new Set(["kind"]),
-	bare: new Set(["kind"]),
-} satisfies Record<Match["kind"], ReadonlySet<string>>;
+const MATCH_KEYS: KindFields<Match> = {
+	words: { kind: true, word: true },
+	"word-prefix": { kind: true, prefix: true },
+	choice: { kind: true, options: true },
+	fallback: { kind: true },
+	bare: { kind: true },
+};
 
 /** The fields a group declaration reads; the root command's `name` is the
  * one key beyond the set a group may carry. */
-const GROUP_KEYS = new Set<string>(["rules", "notes"]);
+const GROUP_KEYS: Record<keyof Group, true> = { rules: true, notes: true };
 
 /** The dead keys as the quoted, comma-joined list a dead-key refusal names. */
 function quotedList(keys: readonly string[]): string {
@@ -119,10 +149,10 @@ function quotedList(keys: readonly string[]): string {
  * before any table lookup can miss. */
 function kindKeys<K extends string>(
 	scan: RuleScan,
-	table: Partial<Record<K, ReadonlySet<string>>>,
+	table: Partial<Record<K, Readonly<Record<string, true>>>>,
 	kind: K,
 	what: string,
-): ReadonlySet<string> {
+): Readonly<Record<string, true>> {
 	const keys = table[kind];
 	if (keys === undefined) {
 		scan.refuse(
@@ -145,11 +175,13 @@ type DeadKeyValue = { readonly kind?: string; readonly label?: string };
 function refuseDeadKeys(
 	scan: RuleScan,
 	value: DeadKeyValue,
-	keys: ReadonlySet<string>,
+	keys: Readonly<Record<string, true>>,
 	what: string,
 	reader: string,
 ): void {
-	const deadKeys = Object.keys(value).filter((key) => !keys.has(key));
+	const deadKeys = Object.keys(value).filter(
+		(key) => !Object.hasOwn(keys, key),
+	);
 	if (deadKeys.length > 0) {
 		scan.refuse(
 			`declares the ${what} field ${quotedList(deadKeys)}, which no ${reader} field reads — the field would be silently ignored at run time; drop them`,
@@ -267,7 +299,8 @@ function walkGroup(
 	// carry, and only at the root — the empty path is the root call, nested
 	// families always carry their route path.
 	const deadGroupKeys = Object.keys(group).filter(
-		(key) => !GROUP_KEYS.has(key) && !(path === "" && key === "name"),
+		(key) =>
+			!Object.hasOwn(GROUP_KEYS, key) && !(path === "" && key === "name"),
 	);
 	if (deadGroupKeys.length > 0) {
 		fail(
@@ -277,6 +310,11 @@ function walkGroup(
 	if (!Array.isArray(group.rules)) {
 		fail(
 			`the group${path === "" ? "" : ` at "${path}"`} does not declare a rules array — every level declares its rules as a list; declare rules: []`,
+		);
+	}
+	if (group.notes !== undefined && !isStringList(group.notes)) {
+		fail(
+			`the group${path === "" ? "" : ` at "${path}"`} declares notes that are not a list of strings — every note renders as a line beneath the help blocks; declare notes: ["…"]`,
 		);
 	}
 	for (const rawRule of group.rules as readonly unknown[]) {
@@ -336,9 +374,9 @@ function walkGroup(
 		checkSubRule(scan);
 		checkFirstTokenAbsorber(scan, level);
 		checkBareRule(scan, level);
+		checkSlotFields(scan);
 		checkBareHelp(scan);
 		checkRuleFields(scan);
-		checkSlotFields(scan);
 		checkSlotDeclarations(scan);
 		checkChoiceSlots(scan);
 		checkChoiceVocabulary(scan);
@@ -529,7 +567,8 @@ function checkRuleFields(scan: RuleScan): void {
 	const deadKeys = Object.entries(rule)
 		.filter(
 			([key, value]) =>
-				!RULE_KEYS.has(key) || (value !== undefined && !keys.has(key)),
+				!Object.hasOwn(RULE_FIELDS, key) ||
+				(value !== undefined && !Object.hasOwn(keys, key)),
 		)
 		.map(([key]) => key);
 	if (deadKeys.length > 0) {
@@ -898,23 +937,48 @@ function oneLine(
 	refuse(`declares ${what} — ${why}, so it must be one line of visible text`);
 }
 
+/** Requires a declared text field to be a string, refusing with its
+ * missing/non-string message and returning the narrowed value. */
+function requireString(
+	scan: RuleScan,
+	value: unknown,
+	missing: string,
+	wrong: (found: string) => string,
+): string {
+	const { refuse } = scan;
+	if (typeof value === "string") return value;
+	return refuse(value === undefined ? missing : wrong(typeof value));
+}
+
+/** Whether a declared prose field is a list of string lines. */
+function isStringList(value: unknown): value is readonly string[] {
+	return (
+		Array.isArray(value) && value.every((line) => typeof line === "string")
+	);
+}
+
 /** Every heading text is one line: the summary is the block's help
  * heading, so a rule must declare one. */
 function checkHeadingTexts(scan: RuleScan): void {
 	const { rule, refuse } = scan;
-	if (typeof rule.summary !== "string") {
-		refuse(
-			rule.summary === undefined
-				? `declares no summary — the summary is the block's help heading, so every rule must declare one; declare a one-line summary`
-				: `declares a non-string summary (${typeof rule.summary}) — the summary is the block's help heading, so it must be one line of visible text`,
-		);
-	}
+	const summary = requireString(
+		scan,
+		rule.summary,
+		`declares no summary — the summary is the block's help heading, so every rule must declare one; declare a one-line summary`,
+		(found) =>
+			`declares a non-string summary (${found}) — the summary is the block's help heading, so it must be one line of visible text`,
+	);
 	oneLine(
 		scan,
-		`a summary ${JSON.stringify(rule.summary)}`,
-		rule.summary,
+		`a summary ${JSON.stringify(summary)}`,
+		summary,
 		"the summary is the block's help heading",
 	);
+	if (rule.details !== undefined && !isStringList(rule.details)) {
+		refuse(
+			`declares details that are not a list of strings — every detail renders as a line in the help block; declare details: ["…"]`,
+		);
+	}
 }
 
 /** The set's label heads its help section as the section's identity: one
@@ -926,25 +990,25 @@ function checkSetLabel(
 	setLabels: Set<string>,
 ): void {
 	const { refuse } = scan;
-	if (typeof label !== "string") {
-		refuse(
-			label === undefined
-				? `declares an exclusive set without a label — the label heads the set's help section as its identity, so every set must declare a one-line label`
-				: `declares an exclusive set with a non-string label (${typeof label}) — the label heads the set's help section as its identity, so it must be one line of visible text`,
-		);
-	}
+	const declared = requireString(
+		scan,
+		label,
+		`declares an exclusive set without a label — the label heads the set's help section as its identity, so every set must declare a one-line label`,
+		(found) =>
+			`declares an exclusive set with a non-string label (${found}) — the label heads the set's help section as its identity, so it must be one line of visible text`,
+	);
 	oneLine(
 		scan,
-		`an exclusive set labelled ${JSON.stringify(label)}`,
-		label,
+		`an exclusive set labelled ${JSON.stringify(declared)}`,
+		declared,
 		"the label heads the set's help section as its identity",
 	);
-	if (setLabels.has(label)) {
+	if (setLabels.has(declared)) {
 		refuse(
-			`declares two exclusive sets labelled "${label}" — the label heads the set's help section as its identity, so two sets sharing one label would render two sections under one heading; label each set uniquely`,
+			`declares two exclusive sets labelled "${declared}" — the label heads the set's help section as its identity, so two sets sharing one label would render two sections under one heading; label each set uniquely`,
 		);
 	}
-	setLabels.add(label);
+	setLabels.add(declared);
 }
 
 /** A flag is declared exactly once — as a single entry, or inside one set —
@@ -999,45 +1063,49 @@ function checkFlags(scan: RuleScan): void {
 				`${flag.kind} flag`,
 				"flag",
 			);
-			if (typeof flag.name !== "string") {
-				refuse(
-					flag.name === undefined
-						? `declares a flag without a name — a flag token's name is everything after "--", so every flag must declare a name; name the flag`
-						: `declares a flag with a non-string name (${typeof flag.name}) — a flag token's name is everything after "--", so it must be a string; name the flag`,
-				);
-			}
-			if (flag.name === "") {
+			const name = requireString(
+				scan,
+				flag.name,
+				`declares a flag without a name — a flag token's name is everything after "--", so every flag must declare a name; name the flag`,
+				(found) =>
+					`declares a flag with a non-string name (${found}) — a flag token's name is everything after "--", so it must be a string; name the flag`,
+			);
+			if (name === "") {
 				refuse(
 					`declares an empty flag name — a flag token's name is everything after "--", so a token like "--=value" would resolve against this name instead of refusing as an unknown flag; name the flag`,
 				);
 			}
-			if (flag.name.includes("=")) {
+			if (/\s/.test(name)) {
 				refuse(
-					`declares the flag "${flag.name}" — a flag token's name is everything before the first "=", so a name containing "=" never resolves and the flag is unreachable; drop the "=" from the name`,
+					`declares the flag "${name}", which contains whitespace — a flag token is written as "--" plus its name, so whitespace would split the token or force quoting; drop the whitespace from the name`,
 				);
 			}
-			if (declared.has(flag.name)) {
+			if (name.includes("=")) {
 				refuse(
-					`declares the flag "${flag.name}" twice — a flag is declared exactly once, as a single entry or inside one exclusive set; drop the repeat`,
+					`declares the flag "${name}" — a flag token's name is everything before the first "=", so a name containing "=" never resolves and the flag is unreachable; drop the "=" from the name`,
 				);
 			}
-			declared.add(flag.name);
-			if (flag.kind === "bool" && flag.name === "help") {
+			if (declared.has(name)) {
+				refuse(
+					`declares the flag "${name}" twice — a flag is declared exactly once, as a single entry or inside one exclusive set; drop the repeat`,
+				);
+			}
+			declared.add(name);
+			if (flag.kind === "bool" && name === "help") {
 				refuse(
 					`declares the bool flag "help" — a bare "--help" token is classified as a help request before flags resolve, so the flag is unreachable; declare it value-taking, whose "--help=value" form is not the help token`,
 				);
 			}
-			const description = flag.description;
-			if (typeof description !== "string") {
-				refuse(
-					description === undefined
-						? `declares the flag "--${flag.name}" without a description — the description is the gloss the help block renders beside the flag, so every flag must declare one; declare a one-line description`
-						: `declares the flag "--${String(flag.name)}" with a non-string description (${typeof description}) — the description is the gloss the help block renders beside the flag, so it must be one line of visible text`,
-				);
-			}
+			const description = requireString(
+				scan,
+				flag.description,
+				`declares the flag "--${name}" without a description — the description is the gloss the help block renders beside the flag, so every flag must declare one; declare a one-line description`,
+				(found) =>
+					`declares the flag "--${name}" with a non-string description (${found}) — the description is the gloss the help block renders beside the flag, so it must be one line of visible text`,
+			);
 			oneLine(
 				scan,
-				`the flag "--${flag.name}" with the description ${JSON.stringify(description)}`,
+				`the flag "--${name}" with the description ${JSON.stringify(description)}`,
 				description,
 				"the description is the gloss the help block renders beside the flag",
 			);

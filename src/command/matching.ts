@@ -72,7 +72,7 @@ function claimTier(rule: Rule, token: string): ClaimTier | undefined {
 		case "choice": {
 			const filled = classifyOption(token, rule.match.options);
 			if (filled === undefined) return undefined;
-			return filled.option.kind === "free" ? "absorb" : "own";
+			return filled.kind === "free" ? "absorb" : "own";
 		}
 		case "fallback":
 			return "absorb";

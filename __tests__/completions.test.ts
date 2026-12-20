@@ -169,7 +169,7 @@ describe("argumentCompletions: reserved words", () => {
 		const complete = argumentCompletions(tboxish, {
 			toggle: () => ["+tools", "mine"],
 		});
-		await expectRow(complete, "", ["list ", "+", "group ", "mine ", "--help "]);
+		await expectRow(complete, "", ["list ", "group ", "+", "mine ", "--help "]);
 		expect(asRun(route(tboxish, "+tools")).path).toBe("toolset");
 	});
 
@@ -214,8 +214,9 @@ describe("argumentCompletions: tboxish", () => {
 
 	test("contested root with a glyph candidate", async () => {
 		const rows: Array<[string, string[] | null]> = [
-			// Declaration order: list, the + glyph (no trailing space), group.
-			["", ["list ", "+", "group ", "--help "]],
+			// Closed vocabulary in declaration order, then the + glyph (no
+			// trailing space).
+			["", ["list ", "group ", "+", "--help "]],
 			["l", ["list "]],
 		];
 		await expectRows(complete, rows);
@@ -334,8 +335,8 @@ describe("argumentCompletions: the per-option calls at a choice position", () =>
 	test("an empty partial consults the free option alone, named", async () => {
 		const calls: Call[] = [];
 		const complete = argumentCompletions(choicy, recording(calls));
-		// Declared order: the fixed word from the spec, the bare glyph (the
-		// empty partial is a strict prefix of it — the on-ramp row), the free
+		// Order: the fixed word from the spec, the bare glyph (the empty
+		// partial is a strict prefix of it — the on-ramp row), the free
 		// option's values. A value another option would claim ("on" the fixed
 		// word, "+x" the glyph) and a reserved word ("list", the sibling
 		// selector) drop from the free offers; the glyph option's supplier is
@@ -461,8 +462,8 @@ describe("argumentCompletions: the match choice at the contested position", () =
 			"status ",
 			"on ",
 			"off ",
-			"+",
 			"all ",
+			"+",
 			"kb1 ",
 			"--help ",
 		]);
@@ -545,8 +546,8 @@ describe("argumentCompletions: absorber-first levels", () => {
 		});
 		await expectRow(complete, "", [
 			"all ",
-			"+",
 			"list ",
+			"+",
 			"@",
 			"kb1 ",
 			"--help ",
@@ -679,6 +680,27 @@ describe("argumentCompletions: the freeform silent region", () => {
 });
 
 describe("argumentCompletions: choice and word offers without suppliers", () => {
+	test("a glyph option declared before a fixed word is offered after it", async () => {
+		const glyphFirst = defineCommand({
+			name: "glyphfirst",
+			rules: [
+				{
+					id: "pick",
+					match: { kind: "words", word: "pick" },
+					slots: [
+						{
+							kind: "choice",
+							options: [glyph("+", "toolset"), fixed("on")],
+						},
+					],
+					summary: "pick one",
+				},
+			],
+		});
+		const complete = argumentCompletions(glyphFirst);
+		await expectRow(complete, "pick ", ["pick on ", "pick +", "pick --help "]);
+	});
+
 	test("a supplier-less glyph option offers the bare glyph only at the empty partial", async () => {
 		const complete = argumentCompletions(glyphish);
 		// The bare glyph is the discovery half: with no supplier wired, the
@@ -817,10 +839,10 @@ describe("argumentCompletions: twoglyph with a supplier", () => {
 
 	test("mid-glyph the supplier is never consulted; the complete glyph goes live", async () => {
 		const rows: Array<[string, string[] | null]> = [
-			["", ["xx", "xray ", "--help "]],
+			["", ["xray ", "xx", "--help "]],
 			// Mid-glyph: the glyph completes beside any other x-prefixed
 			// candidate, and the subject list never appears.
-			["x", ["xx", "xray "]],
+			["x", ["xray ", "xx"]],
 			// At the complete glyph the supplier sees the stripped partial.
 			["xx", ["xxbrush "]],
 			// A space after the bare glyph is an incomplete glyph: dead, supplier

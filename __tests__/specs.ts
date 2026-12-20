@@ -7,33 +7,41 @@ import {
 	type Command,
 } from "../src/command/index.ts";
 
-// Engine fixtures for the route/help/completion suites; the migration sketches
-// and cross-family scenarios live in `fixtures.test.ts`.
+// Engine fixtures for the route/help/completion suites; the cross-family
+// scenario fixtures live in `fixtures.test.ts`.
+
+function boolFlag<const Name extends string, const Description extends string>(
+	name: Name,
+	description: Description,
+) {
+	return { kind: "bool" as const, name, description };
+}
+
+function words<
+	const Id extends string,
+	const Word extends string,
+	const Summary extends string,
+>(id: Id, word: Word, summary: Summary) {
+	return { id, match: { kind: "words" as const, word }, summary };
+}
+
+function bare<const Id extends string, const Summary extends string>(
+	id: Id,
+	summary: Summary,
+) {
+	return { id, match: { kind: "bare" as const }, summary };
+}
 
 // Main engine fixture: /web with two verb families.
 
 const cookies = defineGroup({
 	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "manage stored cookies",
-		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list stored cookies",
-		},
+		bare("home", "manage stored cookies"),
+		words("list", "list", "list stored cookies"),
 		{
 			id: "clear",
 			match: { kind: "words", word: "clear" },
-			flags: [
-				{
-					kind: "bool",
-					name: "confirm",
-					description: "confirm without prompting",
-				},
-			],
+			flags: [boolFlag("confirm", "confirm without prompting")],
 			summary: "clear stored cookies",
 		},
 		{
@@ -52,26 +60,14 @@ const cookies = defineGroup({
 			id: "remove",
 			match: { kind: "words", word: "remove" },
 			slots: [{ kind: "word", name: "name" }],
-			flags: [
-				{
-					kind: "bool",
-					name: "confirm",
-					description: "confirm without prompting",
-				},
-			],
+			flags: [boolFlag("confirm", "confirm without prompting")],
 			summary: "remove one cookie",
 		},
 		{
 			id: "forget",
 			match: { kind: "words", word: "forget" },
 			slots: [{ kind: "word", name: "domain" }],
-			flags: [
-				{
-					kind: "bool",
-					name: "confirm",
-					description: "confirm without prompting",
-				},
-			],
+			flags: [boolFlag("confirm", "confirm without prompting")],
 			summary: "forget a domain",
 		},
 	],
@@ -79,32 +75,16 @@ const cookies = defineGroup({
 
 const profile = defineGroup({
 	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "manage browser profiles",
-		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list profiles",
-		},
+		bare("home", "manage browser profiles"),
+		words("list", "list", "list profiles"),
 		{
 			id: "create",
 			match: { kind: "words", word: "create" },
 			slots: [{ kind: "word", name: "name" }],
 			summary: "create a profile",
 		},
-		{
-			id: "none",
-			match: { kind: "words", word: "none" },
-			summary: "use no profile",
-		},
-		{
-			id: "session",
-			match: { kind: "words", word: "session" },
-			summary: "use the session profile",
-		},
+		words("none", "none", "use no profile"),
+		words("session", "session", "use the session profile"),
 		{
 			id: "clear",
 			match: { kind: "words", word: "clear" },
@@ -114,13 +94,7 @@ const profile = defineGroup({
 		{
 			id: "clear-all",
 			match: { kind: "words", word: "clear-all" },
-			flags: [
-				{
-					kind: "bool",
-					name: "confirm",
-					description: "confirm without prompting",
-				},
-			],
+			flags: [boolFlag("confirm", "confirm without prompting")],
 			summary: "clear all profiles",
 		},
 		{
@@ -132,13 +106,7 @@ const profile = defineGroup({
 		{
 			id: "prune",
 			match: { kind: "words", word: "prune" },
-			flags: [
-				{
-					kind: "bool",
-					name: "confirm",
-					description: "confirm without prompting",
-				},
-			],
+			flags: [boolFlag("confirm", "confirm without prompting")],
 			summary: "prune profiles",
 		},
 		{
@@ -154,27 +122,11 @@ export const web = defineCommand({
 	name: "web",
 	notes: ["Focus mode: /web on|off are refused while focus holds the line."],
 	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "manage browser settings",
-		},
-		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
-		{
-			id: "off",
-			match: { kind: "words", word: "off" },
-			summary: "turn off",
-		},
-		{
-			id: "learn",
-			match: { kind: "words", word: "learn" },
-			summary: "learn mode",
-		},
-		{
-			id: "status",
-			match: { kind: "words", word: "status" },
-			summary: "detailed status",
-		},
+		bare("home", "manage browser settings"),
+		words("on", "on", "turn on"),
+		words("off", "off", "turn off"),
+		words("learn", "learn", "learn mode"),
+		words("status", "status", "detailed status"),
 		{
 			id: "install",
 			match: { kind: "words", word: "install" },
@@ -217,13 +169,9 @@ export const tboxish = defineCommand({
 			id: "list",
 			match: { kind: "words", word: "list" },
 			flags: [
-				{ kind: "bool", name: "flat", description: "render one line per tool" },
-				{ kind: "bool", name: "active", description: "list active tools only" },
-				{
-					kind: "bool",
-					name: "inactive",
-					description: "list inactive tools only",
-				},
+				boolFlag("flat", "render one line per tool"),
+				boolFlag("active", "list active tools only"),
+				boolFlag("inactive", "list inactive tools only"),
 			],
 			summary: "list tools",
 		},
@@ -275,11 +223,7 @@ export const tboxish = defineCommand({
 export const kbish = defineCommand({
 	name: "kbish",
 	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "manage the KB scope",
-		},
+		bare("home", "manage the KB scope"),
 		{
 			id: "all",
 			match: { kind: "words", word: "all" },
@@ -311,14 +255,7 @@ export const kbish = defineCommand({
 
 export const bareless = defineCommand({
 	name: "bareless",
-	rules: [
-		{ id: "on", match: { kind: "words", word: "on" }, summary: "turn on" },
-		{
-			id: "off",
-			match: { kind: "words", word: "off" },
-			summary: "turn off",
-		},
-	],
+	rules: [words("on", "on", "turn on"), words("off", "off", "turn off")],
 });
 
 // A value-flag rule for the `=` grammar and the no-quoting-inside-a-value trio.
@@ -334,11 +271,7 @@ export const valish = defineCommand({
 				{ kind: "word", name: "b", optional: true },
 			],
 			flags: [
-				{
-					kind: "bool",
-					name: "confirm",
-					description: "confirm without prompting",
-				},
+				boolFlag("confirm", "confirm without prompting"),
 				{ kind: "value", name: "code", description: "the authorization code" },
 			],
 			summary: "grab a code",
@@ -364,11 +297,7 @@ export const glyphish = defineCommand({
 			],
 			summary: "pick a toolset",
 		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list toolsets",
-		},
+		words("list", "list", "list toolsets"),
 	],
 });
 
@@ -392,11 +321,7 @@ export const freeish = defineCommand({
 			],
 			summary: "pick a group",
 		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list groups",
-		},
+		words("list", "list", "list groups"),
 	],
 });
 
@@ -417,7 +342,7 @@ export const soloCmd = defineCommand({
 			],
 			bareHelp: true,
 			details: ["Everything off, one unit on."],
-			flags: [{ kind: "bool", name: "quiet", description: "suppress output" }],
+			flags: [boolFlag("quiet", "suppress output")],
 			summary: "run a single unit",
 		},
 	],
@@ -454,32 +379,28 @@ export const manyish = defineCommand({
 		{
 			id: "a",
 			match: { kind: "words", word: "a" },
-			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			flags: [boolFlag("f", "the shared flag")],
 			summary: "first flag command",
 		},
 		{
 			id: "b",
 			match: { kind: "words", word: "b" },
-			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			flags: [boolFlag("f", "the shared flag")],
 			summary: "second flag command",
 		},
 		{
 			id: "c",
 			match: { kind: "words", word: "c" },
-			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			flags: [boolFlag("f", "the shared flag")],
 			summary: "third flag command",
 		},
 		{
 			id: "d",
 			match: { kind: "words", word: "d" },
-			flags: [{ kind: "bool", name: "f", description: "the shared flag" }],
+			flags: [boolFlag("f", "the shared flag")],
 			summary: "fourth flag command",
 		},
-		{
-			id: "e",
-			match: { kind: "words", word: "e" },
-			summary: "fifth command",
-		},
+		words("e", "e", "fifth command"),
 	],
 });
 
@@ -492,15 +413,15 @@ export const mixedish = defineCommand({
 		{
 			id: "home",
 			match: { kind: "bare" },
-			flags: [{ kind: "bool", name: "v", description: "verbose output" }],
+			flags: [boolFlag("v", "verbose output")],
 			summary: "mixed level home",
 		},
-		{ id: "a", match: { kind: "words", word: "a" }, summary: "a command" },
+		words("a", "a", "a command"),
 		{
 			id: "toolset",
 			match: { kind: "word-prefix", prefix: "+t" },
 			slots: [{ kind: "word", name: "toolset" }],
-			flags: [{ kind: "bool", name: "v", description: "verbose output" }],
+			flags: [boolFlag("v", "verbose output")],
 			summary: "toggle a toolset",
 		},
 	],
@@ -517,7 +438,7 @@ export const notish = defineCommand({
 		{
 			id: "add",
 			match: { kind: "words", word: "add" },
-			flags: [{ kind: "bool", name: "loud", description: "verbose output" }],
+			flags: [boolFlag("loud", "verbose output")],
 			freeform: { label: "<message>" },
 			summary: "add a note",
 		},
@@ -605,11 +526,7 @@ export const notebare = defineCommand({
 export const duotail = defineCommand({
 	name: "duotail",
 	rules: [
-		{
-			id: "home",
-			match: { kind: "bare" },
-			summary: "print duotail state",
-		},
+		bare("home", "print duotail state"),
 		{
 			id: "add",
 			match: { kind: "words", word: "add" },
@@ -619,13 +536,7 @@ export const duotail = defineCommand({
 	],
 });
 
-// The per-option supplier protocol at a choice position: each call names the
-// option it answers in `option`, the fixed words never reach a supplier, and
-// the consultation follows the partial token's state — the free option's
-// supplier at every partial that does not begin with a glyph, the empty one
-// included; from a choice glyph's complete glyph, that glyph option alone,
-// answered the stripped partial.
-
+// Choice fixture for the per-option supplier protocol in `completions.test.ts`.
 export const choicy = defineCommand({
 	name: "choicy",
 	rules: [
@@ -641,11 +552,7 @@ export const choicy = defineCommand({
 			],
 			summary: "pick a value",
 		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list values",
-		},
+		words("list", "list", "list values"),
 	],
 });
 
@@ -663,11 +570,7 @@ export const actuatish = defineCommand({
 			},
 			summary: "actuate a group or toolset",
 		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list groups",
-		},
+		words("list", "list", "list groups"),
 		{
 			id: "toolset",
 			match: { kind: "word-prefix", prefix: "@" },
@@ -697,11 +600,7 @@ export const optfree = defineCommand({
 			],
 			summary: "flip or set one toolset",
 		},
-		{
-			id: "list",
-			match: { kind: "words", word: "list" },
-			summary: "list toolsets",
-		},
+		words("list", "list", "list toolsets"),
 	],
 });
 
@@ -717,11 +616,7 @@ export const twoglyph = defineCommand({
 			slots: [{ kind: "word", name: "toolset" }],
 			summary: "apply a glyph subject",
 		},
-		{
-			id: "xray",
-			match: { kind: "words", word: "xray" },
-			summary: "x-ray vision",
-		},
+		words("xray", "xray", "x-ray vision"),
 	],
 });
 
@@ -750,7 +645,7 @@ export const dashprefix = defineCommand({
 		{
 			id: "home",
 			match: { kind: "bare" },
-			flags: [{ kind: "bool", name: "verbose", description: "be verbose" }],
+			flags: [boolFlag("verbose", "be verbose")],
 			summary: "print status",
 		},
 		{
@@ -769,7 +664,7 @@ export const dashchoice = defineCommand({
 		{
 			id: "home",
 			match: { kind: "bare" },
-			flags: [{ kind: "bool", name: "verbose", description: "be verbose" }],
+			flags: [boolFlag("verbose", "be verbose")],
 			summary: "print status",
 		},
 		{
@@ -792,25 +687,13 @@ export const excl = defineCommand({
 			match: { kind: "words", word: "list" },
 			summary: "list with exclusive filters",
 			flags: [
-				{
-					kind: "bool",
-					name: "flat",
-					description: "render one line per tool",
-				},
+				boolFlag("flat", "render one line per tool"),
 				{
 					kind: "set",
 					label: "Filters",
 					flags: [
-						{
-							kind: "bool",
-							name: "active",
-							description: "list active tools only",
-						},
-						{
-							kind: "bool",
-							name: "inactive",
-							description: "list inactive tools only",
-						},
+						boolFlag("active", "list active tools only"),
+						boolFlag("inactive", "list inactive tools only"),
 					],
 				},
 			],
@@ -824,9 +707,9 @@ export const excl = defineCommand({
 					kind: "set",
 					label: "Members",
 					flags: [
-						{ kind: "bool", name: "one", description: "the first member" },
-						{ kind: "bool", name: "two", description: "the second member" },
-						{ kind: "bool", name: "three", description: "the third member" },
+						boolFlag("one", "the first member"),
+						boolFlag("two", "the second member"),
+						boolFlag("three", "the third member"),
 					],
 				},
 			],
@@ -841,11 +724,7 @@ export const excl = defineCommand({
 					kind: "set",
 					label: "Switches",
 					flags: [
-						{
-							kind: "bool",
-							name: "force",
-							description: "skip the confirmation prompt",
-						},
+						boolFlag("force", "skip the confirmation prompt"),
 						{
 							kind: "value",
 							name: "code",

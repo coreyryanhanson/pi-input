@@ -12,7 +12,7 @@
 
 import { rootLevel, settle, type Level } from "./matching.ts";
 import { knownOnFor } from "./flags.ts";
-import { reservedLiterals, verdict } from "./judge.ts";
+import { reservedVocabulary, verdict } from "./judge.ts";
 import { splitHead } from "./line.ts";
 import { scan } from "../internal/parse.ts";
 import { addressOf, formOf, levelFormOf } from "./derive.ts";
@@ -32,7 +32,7 @@ import type { ErrorDetail, Route } from "./route.ts";
  * `reservedLiterals(command)`.
  */
 export function route<C extends Command>(command: C, raw: string): Route<C> {
-	const reserved = reservedLiterals(command);
+	const reserved = reservedVocabulary(command);
 	const scanned = scan(raw);
 	const { words, flagTokens, help, sep } = splitHead(
 		scanned.tokens,
@@ -158,20 +158,21 @@ function runRule(
 		// `Rejection`/`ErrorDetail` in `route.ts`, gains its sentence builder
 		// in `messages.ts`, and is wired in `renderRoute` (`help.ts`); this
 		// default is its route.
-		switch (judged.reason) {
+		const { kind: _dead, ...detail } = judged;
+		switch (detail.reason) {
 			case "reserved":
-				return unknownInput(level, judged.reason);
+				return unknownInput(level, detail.reason);
 			case "unknown-flag":
 				return errRoute(
 					{
-						...judged,
-						knownOn: knownOnFor(level, judged.token),
+						...detail,
+						knownOn: knownOnFor(level, detail.token),
 						levelAddress: level.addr,
 					},
 					site(),
 				);
 			default:
-				return errRoute(judged, site());
+				return errRoute(detail, site());
 		}
 	}
 	if (judged.kind === "pending") {
@@ -218,9 +219,7 @@ function helpRoute(path: string): Route {
 
 /** An error route: the rejecting site's route path, grammar form and
  * address pass through with the reason's detail — the structure
- * `renderRoute` (or a caller's own rendering) derives the sentence from.
- * The detail spreads first and the route's own fields follow, so a judge
- * payload's `kind` marker riding with it cannot reach the route. */
+ * `renderRoute` (or a caller's own rendering) derives the sentence from. */
 function errRoute(detail: ErrorDetail, site: Site): Route {
 	return { ...detail, ...site, kind: "error", level: "error" };
 }

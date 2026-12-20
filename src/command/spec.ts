@@ -102,7 +102,7 @@ export interface BareRule {
 	details?: readonly string[];
 	flags?: readonly FlagEntry[];
 	/** The freeform tail: the raw remainder after a `--` separator; the
-	 * contract is the root README's freeform tail section. */
+	 * contract is `src/command/README.md`'s Freeform tail section. */
 	freeform?: { label?: string };
 	// Empty input fills no slot and nests no family, and a bare rule is
 	// itself the bare answer, so the fields below are declared `undefined`-
@@ -132,7 +132,7 @@ export interface LeafRule {
 	details?: readonly string[];
 	flags?: readonly FlagEntry[];
 	/** The freeform tail: the raw remainder after a `--` separator; the
-	 * contract is the root README's freeform tail section. */
+	 * contract is `src/command/README.md`'s Freeform tail section. */
 	freeform?: { label?: string };
 	// A leaf runs its own payload, so nesting a family on a leaf is a type
 	// error at the authoring site, not a silent no-op at run time.
@@ -256,25 +256,35 @@ export function glyph(glyph: string, name: string): ChoiceOption {
  * option, the line refusing that event upstream — so no committed value
  * reaches a handler unclassified, and a value no test fills (possible only at
  * a choice with no free option, which the route refuses before any handler)
- * answers `undefined`. Answers the option itself plus `rest`, the value after
- * the option's claim: a glyph option strips its glyph and leaves the payload,
- * a fixed or free option consumes the value whole. The router's claim, the
+ * answers `undefined`. Answers the option itself; callers needing a glyph
+ * option's stripped payload read `glyphOptionOf`. The router's claim, the
  * judge and the completion walker classify through this one function, so the
  * completer offers exactly what the router accepts. */
 export function classifyOption(
 	value: string,
 	options: readonly ChoiceOption[],
-): { option: ChoiceOption; rest: string } | undefined {
+): ChoiceOption | undefined {
 	const glyph = glyphOptionOf(value, options);
-	if (glyph !== undefined) return glyph;
+	if (glyph !== undefined) return glyph.option;
 	for (const option of options) {
-		if (option.kind === "fixed" && option.word === value)
-			return { option, rest: "" };
+		if (option.kind === "fixed" && option.word === value) return option;
 	}
 	for (const option of options) {
-		if (option.kind === "free") return { option, rest: "" };
+		if (option.kind === "free") return option;
 	}
 	return undefined;
+}
+
+/** Whether a value fills a fixed or glyph option — the choice's declared
+ * grammar — rather than being a free-option value or unclaimed. The judge's
+ * reserved-word exemption and the completer's free-option filter share this
+ * predicate, so both treat grammar and data alike. */
+export function claimsFixedOrGlyph(
+	value: string,
+	options: readonly ChoiceOption[],
+): boolean {
+	const option = classifyOption(value, options);
+	return option !== undefined && option.kind !== "free";
 }
 
 /** The classifier's glyph test alone: the choice's glyph option whose glyph
@@ -307,8 +317,7 @@ export function optionOf(
 	choice: { options: readonly ChoiceOption[] },
 ): string | undefined {
 	if (value === undefined) return undefined;
-	const filled = classifyOption(value, choice.options);
-	if (filled === undefined) return undefined;
-	const { option } = filled;
+	const option = classifyOption(value, choice.options);
+	if (option === undefined) return undefined;
 	return option.kind === "fixed" ? option.word : option.name;
 }

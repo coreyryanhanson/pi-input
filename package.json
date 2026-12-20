@@ -1,6 +1,6 @@
 {
 	"name": "pi-input",
-	"version": "0.0.1",
+	"version": "0.1.0",
 	"type": "module",
 	"description": "Shared user-input handling for pi extensions: command tokenization, dispatch, help and usage.",
 	"keywords": [

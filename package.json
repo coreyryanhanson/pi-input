@@ -8,7 +8,7 @@
 		"command",
 		"cli"
 	],
-	"license": "MIT",
+	"license": "AGPL-3.0-only",
 	"author": "Corey Ryan Hanson",
 	"repository": {
 		"type": "git",

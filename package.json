@@ -36,7 +36,8 @@
 	},
 	"files": [
 		"src",
-		"README.md"
+		"README.md",
+		"CHANGELOG.md"
 	],
 	"devDependencies": {
 		"@types/node": "^22.0.0",
